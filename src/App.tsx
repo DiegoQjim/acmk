@@ -159,17 +159,19 @@ export default function App() {
       </div>
 
       <div className="hero">
-        <p style={{ margin: 0, color: '#ff6b6b', fontWeight: 700 }}>ACMK — ASSOCIAÇÃO CORPO E MENTE DE KARATÊ</p>
+        <div className="hero-inner">
+        <p className="hero-eyebrow">ACMK — ASSOCIAÇÃO CORPO E MENTE DE KARATÊ</p>
         <h1>Alunos <span>e turmas</span></h1>
-        <p>Busque um aluno por nome, responsável, WhatsApp, CPF ou RG.</p>
-        <input value={busca} onChange={(e) => setBusca(e.target.value)} placeholder="Buscar aluno…" style={{ maxWidth: 520 }} />
-        <div className="grid" style={{ marginTop: 20 }}>
+        <p className="hero-sub">Busque um aluno por nome, responsável, WhatsApp, CPF ou RG.</p>
+        <input className="hero-search" value={busca} onChange={(e) => setBusca(e.target.value)} placeholder="Buscar aluno…" />
+        <div className="grid stats-bar">
           <div className="stat"><span>Alunos ativos</span><b>{alunosAtivos.length}</b></div>
           <div className="stat"><span>Turmas</span><b>{db.turmas.length}</b></div>
           <div className="stat"><span>Presentes hoje</span><b>{presentesHoje}</b></div>
           <div className="stat"><span>Mensalidades pendentes</span><b>{mensPendentes.length}</b></div>
           <div className="stat"><span>Recebido no mês</span><b>{formatarBRL(recebidoMes)}</b></div>
-          <div className="stat"><span>Convocados p/ exame</span><b>{convocados.length}</b><span style={{ color: '#fff' }}>{convocadosConfirmados} confirmados · {convocadosAguardando} aguardando</span></div>
+          <div className="stat"><span>Convocados p/ exame</span><b>{convocados.length}</b><span className="stat-sub">{convocadosConfirmados} confirmados · {convocadosAguardando} aguardando</span></div>
+        </div>
         </div>
       </div>
 
@@ -185,9 +187,9 @@ export default function App() {
         {tab === 'inicio' && (
           <>
             <div className="card"><h2>Alunos por faixa</h2>
-              <div className="grid">{ORDEM_FAIXAS.map((k) => {
+              <div className="grid faixa-grid">{ORDEM_FAIXAS.map((k) => {
                 const n = alunosAtivos.filter((a) => a.faixaAtual === k.faixa).length
-                return <div key={k.kyu}><strong>{k.kyu} — {k.faixa}</strong><div className="progress"><i style={{ width: `${alunosAtivos.length ? (n / alunosAtivos.length) * 100 : 0}%` }} /></div><span>{n} alunos</span></div>
+                return <div key={k.kyu} className="faixa-item"><strong>{k.kyu} — {k.faixa}</strong><div className="progress"><i style={{ width: `${alunosAtivos.length ? (n / alunosAtivos.length) * 100 : 0}%` }} /></div><span className="faixa-count">{n} {n === 1 ? 'aluno' : 'alunos'}</span></div>
               })}</div>
             </div>
             <div className="card"><h2>Ordem das faixas</h2><p>{ORDEM_FAIXAS.map((k) => `${k.kyu} ${k.faixa}`).join(' · ')}</p>
