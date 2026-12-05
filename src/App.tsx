@@ -75,6 +75,8 @@ export default function App() {
   const [db, setDb] = useState<DB>(() => loadLocal())
   const [tab, setTab] = useState<Tab>('inicio')
   const [busca, setBusca] = useState('')
+  const [mostrarBusca, setMostrarBusca] = useState(false)
+  const [abrirAlunoId, setAbrirAlunoId] = useState<string | null>(null)
   const [user, setUser] = useState<string>(() => localStorage.getItem('acmk-user') || '')
   const [supaUser, setSupaUser] = useState<string>('')
   const [loginEmail, setLoginEmail] = useState('')
@@ -102,13 +104,14 @@ export default function App() {
   const convocadosAguardando = convocados.filter((c) => c.statusConfirmacao === 'aguardando').length
 
   const buscaNorm = busca.toLowerCase()
+  const buscaDigitos = somenteDigitos(busca)
   const alunosFiltrados = alunosAtivos.filter((a) =>
     !buscaNorm ||
     a.nome.toLowerCase().includes(buscaNorm) ||
     a.responsavel1.nome.toLowerCase().includes(buscaNorm) ||
-    somenteDigitos(a.whatsapp).includes(somenteDigitos(busca)) ||
-    somenteDigitos(a.cpfNumero).includes(somenteDigitos(busca)) ||
-    somenteDigitos(a.rgNumero).includes(somenteDigitos(busca)),
+    (buscaDigitos !== '' && somenteDigitos(a.whatsapp).includes(buscaDigitos)) ||
+    (buscaDigitos !== '' && somenteDigitos(a.cpfNumero).includes(buscaDigitos)) ||
+    (buscaDigitos !== '' && somenteDigitos(a.rgNumero).includes(buscaDigitos)),
   )
 
   // ---------- Auth ----------
@@ -163,7 +166,20 @@ export default function App() {
         <p className="hero-eyebrow">ACMK — ASSOCIAÇÃO CORPO E MENTE DE KARATÊ</p>
         <h1>Alunos <span>e turmas</span></h1>
         <p className="hero-sub">Busque um aluno por nome, responsável, WhatsApp, CPF ou RG.</p>
-        <input className="hero-search" value={busca} onChange={(e) => setBusca(e.target.value)} placeholder="Buscar aluno…" />
+        <div className="hero-search-wrap">
+          <input className="hero-search" value={busca} onChange={(e) => { setBusca(e.target.value); setMostrarBusca(true) }} onFocus={() => setMostrarBusca(true)} onBlur={() => setTimeout(() => setMostrarBusca(false), 200)} placeholder="Buscar aluno…" />
+          {mostrarBusca && busca.trim() && (
+            <div className="busca-resultados">
+              {alunosFiltrados.length === 0 && <div className="busca-vazio">Nenhum aluno encontrado para “{busca.trim()}”.</div>}
+              {alunosFiltrados.slice(0, 8).map((a) => (
+                <button key={a.id} type="button" className="busca-item" onMouseDown={(e) => { e.preventDefault(); setAbrirAlunoId(a.id); setTab('alunos'); setMostrarBusca(false); window.scrollTo({ top: 0 }) }}>
+                  <strong>{a.nome}</strong>
+                  <span>{a.kyuAtual} · Faixa {a.faixaAtual}{db.turmas.find((t) => t.id === a.turmaId) ? ` · ${db.turmas.find((t) => t.id === a.turmaId)!.nome}` : ''}{a.whatsapp ? ` · ${a.whatsapp}` : ''}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
         <div className="grid stats-bar">
           <div className="stat"><span>Alunos ativos</span><b>{alunosAtivos.length}</b></div>
           <div className="stat"><span>Turmas</span><b>{db.turmas.length}</b></div>
@@ -202,7 +218,7 @@ export default function App() {
         )}
 
         {tab === 'turmas' && <TurmasTab db={db} update={update} />}
-        {tab === 'alunos' && <AlunosTab db={db} update={update} filtrados={alunosFiltrados} />}
+        {tab === 'alunos' && <AlunosTab db={db} update={update} filtrados={alunosFiltrados} abrirAlunoId={abrirAlunoId} onAbrirAluno={() => setAbrirAlunoId(null)} />}
         {tab === 'presenca' && <PresencaTab db={db} update={update} />}
         {tab === 'pagamentos' && <PagamentosTab db={db} update={update} />}
         {tab === 'convocacoes' && <ConvocacoesTab db={db} update={update} />}
@@ -239,9 +255,16 @@ function TurmasTab({ db, update }: { db: DB; update: (fn: (d: DB) => DB) => void
   )
 }
 
-function AlunosTab({ db, update, filtrados }: { db: DB; update: (fn: (d: DB) => DB) => void; filtrados: Aluno[] }) {
+function AlunosTab({ db, update, filtrados, abrirAlunoId, onAbrirAluno }: { db: DB; update: (fn: (d: DB) => DB) => void; filtrados: Aluno[]; abrirAlunoId?: string | null; onAbrirAluno?: () => void }) {
   const [form, setForm] = useState<Aluno | null>(null)
   const [detalhe, setDetalhe] = useState<Aluno | null>(null)
+  // Aberto pela busca rápida do início: mostra a ficha do aluno escolhido.
+  useEffect(() => {
+    if (!abrirAlunoId) return
+    const a = db.alunos.find((x) => x.id === abrirAlunoId)
+    if (a) setDetalhe(a)
+    onAbrirAluno?.()
+  }, [abrirAlunoId])
   const [showCamera, setShowCamera] = useState(false)
   const [cameraDoc, setCameraDoc] = useState<'foto' | 'cpf' | 'rg' | null>(null)
   const [novaGradData, setNovaGradData] = useState(hojeISO())
