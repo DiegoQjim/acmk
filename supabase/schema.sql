@@ -3,7 +3,8 @@
 -- Ordem das faixas ACMK (sem faixa azul): Branca, Branca ponta amarela, Amarela,
 -- Vermelha, Laranja, Verde, Roxa, Marrom, Preta.
 -- 10º Kyu Branca | 9º Branca ponta amarela | 8º Amarela | 7º Vermelha |
--- 6º Laranja | 5º Verde | 4º Roxa | 3º/2º/1º Marrom | Dan Preta
+-- 6º Laranja | 5º Verde | 4º Roxa | 3º Marrom | Dan Preta
+-- Apenas um Kyu de faixa marrom: o 3º Kyu. Depois dele vem direto o Dan.
 
 create extension if not exists "pgcrypto";
 
@@ -43,6 +44,21 @@ create table if not exists public.alunos (
   responsavel1 jsonb not null default '{}'::jsonb,
   responsavel2 jsonb not null default '{}'::jsonb,
   mensalidade_valor numeric(10,2) not null default 150,
+  ativo boolean not null default true,
+  created_at timestamptz default now()
+);
+
+create table if not exists public.professores (
+  id uuid primary key default gen_random_uuid(),
+  nome text not null,
+  telefone text default '',
+  whatsapp text default '',
+  email text default '',
+  kyu_atual text not null default '10º Kyu',
+  faixa_atual text not null default 'Branca',
+  data_graduacao_atual date,
+  graduacoes jsonb not null default '[]'::jsonb,
+  papel text not null default 'Professor' check (papel in ('Professor', 'Estagiário')),
   ativo boolean not null default true,
   created_at timestamptz default now()
 );
@@ -118,6 +134,7 @@ create table if not exists public.convocacoes (
 -- Índices úteis
 create index if not exists idx_alunos_turma on public.alunos(turma_id);
 create index if not exists idx_alunos_nome on public.alunos(nome);
+create index if not exists idx_professores_nome on public.professores(nome);
 create index if not exists idx_mensalidades_comp on public.mensalidades(competencia);
 create index if not exists idx_presencas_data on public.presencas(data);
 
@@ -131,6 +148,7 @@ create index if not exists idx_presencas_data on public.presencas(data);
 
 alter table public.turmas enable row level security;
 alter table public.alunos enable row level security;
+alter table public.professores enable row level security;
 alter table public.graduacoes enable row level security;
 alter table public.presencas enable row level security;
 alter table public.mensalidades enable row level security;
@@ -142,6 +160,8 @@ drop policy if exists "admins_all" on public.turmas;
 create policy "admins_all" on public.turmas for all to authenticated using (true) with check (true);
 drop policy if exists "admins_all" on public.alunos;
 create policy "admins_all" on public.alunos for all to authenticated using (true) with check (true);
+drop policy if exists "admins_all" on public.professores;
+create policy "admins_all" on public.professores for all to authenticated using (true) with check (true);
 drop policy if exists "admins_all" on public.graduacoes;
 create policy "admins_all" on public.graduacoes for all to authenticated using (true) with check (true);
 drop policy if exists "admins_all" on public.presencas;
@@ -154,6 +174,27 @@ drop policy if exists "admins_all" on public.parcelas_exame;
 create policy "admins_all" on public.parcelas_exame for all to authenticated using (true) with check (true);
 drop policy if exists "admins_all" on public.convocacoes;
 create policy "admins_all" on public.convocacoes for all to authenticated using (true) with check (true);
+
+-- ============ MIGRAÇÃO — KYU MARROM ÚNICO (3º Kyu) ============
+-- A ACMK tem apenas um Kyu de faixa marrom: o 3º Kyu. Registros antigos
+-- com 2º ou 1º Kyu (também marrom) passam a 3º Kyu Marrom. Pode rodar
+-- de novo sem efeito: depois da primeira execução não resta 2º/1º Kyu.
+update public.alunos set kyu_atual = '3º Kyu' where kyu_atual in ('2º Kyu', '1º Kyu');
+update public.professores set kyu_atual = '3º Kyu' where kyu_atual in ('2º Kyu', '1º Kyu');
+update public.graduacoes set kyu = '3º Kyu' where kyu in ('2º Kyu', '1º Kyu');
+update public.exames_faixa set kyu = '3º Kyu' where kyu in ('2º Kyu', '1º Kyu');
+update public.convocacoes set kyu = '3º Kyu' where kyu in ('2º Kyu', '1º Kyu');
+-- Históricos guardados em jsonb (coluna graduacoes de alunos/professores):
+update public.alunos set graduacoes = (
+  select coalesce(jsonb_agg(case when (elem->>'kyu') in ('2º Kyu', '1º Kyu')
+    then jsonb_set(elem, '{kyu}', '"3º Kyu"') else elem end), '[]'::jsonb)
+  from jsonb_array_elements(graduacoes) as elem
+) where graduacoes::text like '%2º Kyu%' or graduacoes::text like '%1º Kyu%';
+update public.professores set graduacoes = (
+  select coalesce(jsonb_agg(case when (elem->>'kyu') in ('2º Kyu', '1º Kyu')
+    then jsonb_set(elem, '{kyu}', '"3º Kyu"') else elem end), '[]'::jsonb)
+  from jsonb_array_elements(graduacoes) as elem
+) where graduacoes::text like '%2º Kyu%' or graduacoes::text like '%1º Kyu%';
 
 -- ============ AUTH — 3 ADMINISTRADORES ============
 -- O Supabase Auth NÃO é criado por SQL. Faça no painel:

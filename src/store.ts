@@ -18,18 +18,54 @@ export const isSupabaseConfigured = Boolean(supabase)
 export const emptyDB: DB = {
   turmas: [],
   alunos: [],
+  professores: [],
   presencas: [],
   mensalidades: [],
   exames: [],
   convocacoes: [],
 }
 
+/**
+ * Migração do kyu marrom: a ACMK tem apenas um Kyu de faixa marrom (3º Kyu).
+ * Registros antigos com 2º ou 1º Kyu (também marrom) passam a 3º Kyu Marrom.
+ */
+export const normalizarKyuMarrom = (kyu: string): string =>
+  kyu === '2º Kyu' || kyu === '1º Kyu' ? '3º Kyu' : kyu
+
+const normalizarGraduacoes = (gs: unknown) =>
+  Array.isArray(gs)
+    ? gs.map((g: { kyu?: string; faixa?: string }) => ({
+        ...g,
+        kyu: g.kyu ? normalizarKyuMarrom(g.kyu) : g.kyu,
+      }))
+    : gs
+
 export function loadLocal(): DB {
   try {
     const raw = localStorage.getItem(KEY)
     if (!raw) return emptyDB
     const parsed = JSON.parse(raw) as DB
-    return { ...emptyDB, ...parsed }
+    const db: DB = { ...emptyDB, ...parsed }
+    // Migra dados locais antigos (2º/1º Kyu Marrom -> 3º Kyu Marrom).
+    db.alunos = (db.alunos ?? []).map((a) => ({
+      ...a,
+      kyuAtual: normalizarKyuMarrom(a.kyuAtual),
+      graduacoes: normalizarGraduacoes(a.graduacoes) as typeof a.graduacoes,
+    }))
+    db.professores = (db.professores ?? []).map((p) => ({
+      ...p,
+      kyuAtual: normalizarKyuMarrom(p.kyuAtual),
+      graduacoes: normalizarGraduacoes(p.graduacoes) as typeof p.graduacoes,
+    }))
+    db.exames = (db.exames ?? []).map((e) => ({
+      ...e,
+      kyu: normalizarKyuMarrom(e.kyu),
+    }))
+    db.convocacoes = (db.convocacoes ?? []).map((c) => ({
+      ...c,
+      kyu: normalizarKyuMarrom(c.kyu),
+    }))
+    return db
   } catch {
     return emptyDB
   }
@@ -142,6 +178,22 @@ export async function syncToSupabase(db: DB) {
         graduacoes: a.graduacoes,
         responsavel1: a.responsavel1,
         responsavel2: a.responsavel2,
+      })),
+    )
+    await upsert(
+      'professores',
+      db.professores.map((p) => ({
+        id: p.id,
+        nome: p.nome,
+        telefone: p.telefone,
+        whatsapp: p.whatsapp,
+        email: p.email,
+        kyu_atual: p.kyuAtual,
+        faixa_atual: p.faixaAtual,
+        data_graduacao_atual: p.dataGraduacaoAtual || null,
+        graduacoes: p.graduacoes,
+        papel: p.papel,
+        ativo: p.ativo,
       })),
     )
     await upsert(

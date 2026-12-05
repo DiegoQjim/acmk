@@ -14,7 +14,8 @@ export interface KyuFaixa {
   faixa: Faixa
 }
 
-/** Ordem oficial ACMK. Não há faixa azul: ela foi substituída pela verde. */
+/** Ordem oficial ACMK. Não há faixa azul: ela foi substituída pela verde.
+ *  Apenas um Kyu de faixa marrom: o 3º Kyu. Depois dele vem direto o Dan. */
 export const ORDEM_FAIXAS: KyuFaixa[] = [
   { kyu: '10º Kyu', faixa: 'Branca' },
   { kyu: '9º Kyu', faixa: 'Branca ponta amarela' },
@@ -24,8 +25,6 @@ export const ORDEM_FAIXAS: KyuFaixa[] = [
   { kyu: '5º Kyu', faixa: 'Verde' },
   { kyu: '4º Kyu', faixa: 'Roxa' },
   { kyu: '3º Kyu', faixa: 'Marrom' },
-  { kyu: '2º Kyu', faixa: 'Marrom' },
-  { kyu: '1º Kyu', faixa: 'Marrom' },
   { kyu: 'Dan', faixa: 'Preta' },
 ]
 
@@ -94,6 +93,23 @@ export interface Turma {
   capacidade: number
 }
 
+export type PapelProfessor = 'Professor' | 'Estagiário'
+
+export interface Professor {
+  id: string
+  nome: string
+  telefone: string
+  whatsapp: string
+  email: string
+  kyuAtual: string
+  faixaAtual: Faixa
+  dataGraduacaoAtual: string
+  graduacoes: Graduacao[]
+  papel: PapelProfessor
+  ativo: boolean
+  criadoEm: string
+}
+
 export interface Presenca {
   id: string
   turmaId: string
@@ -157,6 +173,7 @@ export interface Convocacao {
 export interface DB {
   turmas: Turma[]
   alunos: Aluno[]
+  professores: Professor[]
   presencas: Presenca[]
   mensalidades: Mensalidade[]
   exames: ExameFaixa[]

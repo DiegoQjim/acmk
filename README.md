@@ -8,7 +8,8 @@ e cobrança por WhatsApp/e-mail.
 - **Ordem das faixas:** Branca, Branca ponta amarela, Amarela, Vermelha, Laranja,
   Verde, Roxa, Marrom, Preta. Não há faixa azul — ela foi substituída pela verde.
   10º Kyu Branca · 9º Branca ponta amarela · 8º Amarela · 7º Vermelha ·
-  6º Laranja · 5º Verde · 4º Roxa · 3º/2º/1º Marrom · Dan Preta.
+  6º Laranja · 5º Verde · 4º Roxa · 3º Marrom · Dan Preta. Apenas um Kyu de
+  faixa marrom (3º Kyu).
 - **Idioma:** português (pt-BR).
 - **Administradores (todos com acesso total):**
   - Diego — diegoqjim@gmail.com
@@ -145,6 +146,7 @@ npm run preview
 - **Início:** totais, barra de estatísticas, alunos por faixa, ordem das faixas,
   convocados/confirmados/aguardando, busca por nome, responsável, WhatsApp, CPF ou RG.
 - **Turmas:** nome, dias, horários, sensei e capacidade.
+- **Professores:** nome, telefone, WhatsApp, e-mail, graduação atual (kyu preenche a faixa sozinho) e histórico de graduações, com papel Professor ou Estagiário.
 - **Alunos:** foto (câmera dentro do app, câmera do celular ou galeria), CPF e
   RG digitados (com máscara) + foto/PDF do documento, endereço, telefone e
   WhatsApp separados, dois responsáveis, graduação atual (kyu preenche a faixa

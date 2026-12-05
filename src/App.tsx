@@ -9,6 +9,7 @@ import {
   type ExameFaixa,
   type Graduacao,
   type Mensalidade,
+  type Professor,
   type Responsavel,
   type Turma,
 } from './types'
@@ -30,7 +31,7 @@ import {
   waLink,
 } from './store'
 
-type Tab = 'inicio' | 'turmas' | 'alunos' | 'presenca' | 'pagamentos' | 'convocacoes'
+type Tab = 'inicio' | 'turmas' | 'alunos' | 'professores' | 'presenca' | 'pagamentos' | 'convocacoes'
 
 const emptyResp = (): Responsavel => ({ nome: '', parentesco: '', telefone: '', whatsapp: '', email: '' })
 const emptyAluno = (): Aluno => ({
@@ -39,6 +40,12 @@ const emptyAluno = (): Aluno => ({
   responsavel1: emptyResp(), responsavel2: emptyResp(), turmaId: '',
   kyuAtual: '10º Kyu', faixaAtual: 'Branca', dataGraduacaoAtual: hojeISO(),
   graduacoes: [], mensalidadeValor: 150, ativo: true, criadoEm: hojeISO(),
+})
+
+const emptyProfessor = (): Professor => ({
+  id: uid(), nome: '', telefone: '', whatsapp: '', email: '',
+  kyuAtual: '10º Kyu', faixaAtual: 'Branca', dataGraduacaoAtual: hojeISO(),
+  graduacoes: [], papel: 'Professor', ativo: true, criadoEm: hojeISO(),
 })
 
 function CameraModal({ onCapture, onClose }: { onCapture: (d: string) => void; onClose: () => void }) {
@@ -192,7 +199,7 @@ export default function App() {
       </div>
 
       <div className="nav">
-        {([['inicio', 'Início'], ['turmas', 'Turmas'], ['alunos', 'Alunos'], ['presenca', 'Presença'], ['pagamentos', 'Pagamentos'], ['convocacoes', 'Convocações']] as [Tab, string][]).map(([k, label]) => (
+        {([['inicio', 'Início'], ['turmas', 'Turmas'], ['alunos', 'Alunos'], ['professores', 'Professores'], ['presenca', 'Presença'], ['pagamentos', 'Pagamentos'], ['convocacoes', 'Convocações']] as [Tab, string][]).map(([k, label]) => (
           <button key={k} className={tab === k ? 'active' : ''} onClick={() => setTab(k)}>{label}</button>
         ))}
       </div>
@@ -219,6 +226,7 @@ export default function App() {
 
         {tab === 'turmas' && <TurmasTab db={db} update={update} />}
         {tab === 'alunos' && <AlunosTab db={db} update={update} filtrados={alunosFiltrados} abrirAlunoId={abrirAlunoId} onAbrirAluno={() => setAbrirAlunoId(null)} />}
+        {tab === 'professores' && <ProfessoresTab db={db} update={update} />}
         {tab === 'presenca' && <PresencaTab db={db} update={update} />}
         {tab === 'pagamentos' && <PagamentosTab db={db} update={update} />}
         {tab === 'convocacoes' && <ConvocacoesTab db={db} update={update} />}
@@ -251,6 +259,91 @@ function TurmasTab({ db, update }: { db: DB; update: (fn: (d: DB) => DB) => void
         <td><button className="btn small ghost" onClick={() => update((d) => { d.turmas = d.turmas.filter((x) => x.id !== t.id); return d })}>Excluir</button></td></tr>
       ))}</tbody></table>
       {!db.turmas.length && <p>Nenhuma turma ainda. Crie a primeira acima.</p>}
+    </div>
+  )
+}
+
+function ProfessoresTab({ db, update }: { db: DB; update: (fn: (d: DB) => DB) => void }) {
+  const [form, setForm] = useState<Professor | null>(null)
+  const [detalhe, setDetalhe] = useState<Professor | null>(null)
+  const [novaGradData, setNovaGradData] = useState(hojeISO())
+  const set = (patch: Partial<Professor>) => setForm((f) => (f ? { ...f, ...patch } : f))
+  const salvar = () => {
+    if (!form || !form.nome.trim()) return alert('Informe o nome do professor.')
+    update((d) => {
+      const i = d.professores.findIndex((p) => p.id === form.id)
+      if (i >= 0) d.professores[i] = form; else d.professores.push(form)
+      return d
+    })
+    setForm(null); alert('Professor salvo.')
+  }
+  return (
+    <div>
+      <div className="card"><div className="row" style={{ justifyContent: 'space-between' }}>
+        <h2>Professores ({db.professores.length})</h2>
+        <button className="btn" onClick={() => { setDetalhe(null); setForm(emptyProfessor()) }}>+ Adicionar professor</button>
+      </div>
+      <table><thead><tr><th>Nome</th><th>Papel</th><th>Graduação</th><th>WhatsApp</th><th></th></tr></thead>
+      <tbody>{db.professores.map((p) => (
+        <tr key={p.id}>
+          <td>{p.nome}</td>
+          <td>{p.papel}</td>
+          <td>{p.kyuAtual} · Faixa {p.faixaAtual}</td>
+          <td>{p.whatsapp}</td>
+          <td><div className="row">
+            <button className="btn small" onClick={() => setDetalhe(p)}>Ver</button>
+            <button className="btn small dark" onClick={() => { setDetalhe(null); setForm(structuredClone(p)) }}>Editar</button>
+            <a className="btn small" style={{ textDecoration: 'none' }} target="_blank" rel="noreferrer" href={waLink(p.whatsapp, `Olá! Aqui é da ACMK - Associação Corpo e Mente de Karatê.`)}>WhatsApp</a>
+            <button className="btn small ghost" onClick={() => { if (confirm(`Excluir ${p.nome}?`)) update((d) => { d.professores = d.professores.filter((x) => x.id !== p.id); return d }) }}>Excluir</button>
+          </div></td>
+        </tr>
+      ))}</tbody></table>
+      {!db.professores.length && <p>Nenhum professor cadastrado. Toque em “Adicionar professor”.</p>}
+      </div>
+
+      {detalhe && (
+        <div className="card"><h2>Ficha do professor</h2>
+          <p><strong>{detalhe.nome}</strong> — {detalhe.papel}</p>
+          <p>{detalhe.kyuAtual} · Faixa {detalhe.faixaAtual} · desde {detalhe.dataGraduacaoAtual}</p>
+          <p><strong>Contato:</strong> {detalhe.telefone} / {detalhe.whatsapp} / {detalhe.email}</p>
+          <h3>Histórico de graduações</h3>
+          <ul>{detalhe.graduacoes.map((g) => <li key={g.id}>{g.kyu} · Faixa {g.faixa} — {g.data}</li>)}</ul>
+          {!detalhe.graduacoes.length && <p>Sem histórico registrado.</p>}
+          <button className="btn ghost" onClick={() => setDetalhe(null)}>Fechar</button>
+        </div>
+      )}
+
+      {form && (
+        <div className="card"><h2>{db.professores.some((p) => p.id === form.id) ? 'Editar professor' : 'Adicionar professor'}</h2>
+          <label>Nome completo</label><input value={form.nome} onChange={(e) => set({ nome: e.target.value })} />
+          <label>Papel</label>
+          <select value={form.papel} onChange={(e) => set({ papel: e.target.value as Professor['papel'] })}>
+            <option value="Professor">Professor</option>
+            <option value="Estagiário">Estagiário</option>
+          </select>
+          <h3>Contato</h3>
+          <label>Telefone de contato</label><input value={form.telefone} onChange={(e) => set({ telefone: mascaraTelefone(e.target.value) })} />
+          <label>WhatsApp</label><input value={form.whatsapp} onChange={(e) => set({ whatsapp: mascaraTelefone(e.target.value) })} />
+          <label>E-mail</label><input value={form.email} onChange={(e) => set({ email: e.target.value })} />
+
+          <h3>Graduação atual</h3>
+          <label>Kyu</label><select value={form.kyuAtual} onChange={(e) => set({ kyuAtual: e.target.value, faixaAtual: faixaDeKyu(e.target.value) })}>{ORDEM_FAIXAS.map((k) => <option key={k.kyu} value={k.kyu}>{k.kyu} — Faixa {k.faixa}</option>)}</select>
+          <p>Faixa atual: <strong>{form.faixaAtual}</strong></p>
+          <label>Data da graduação atual</label><input type="date" value={form.dataGraduacaoAtual} onChange={(e) => set({ dataGraduacaoAtual: e.target.value })} />
+          <div className="row"><div style={{ flex: 1 }}><label>Adicionar graduação ao histórico (data)</label><input type="date" value={novaGradData} onChange={(e) => setNovaGradData(e.target.value)} /></div>
+          <button className="btn dark" style={{ marginTop: 28 }} onClick={() => {
+            const g: Graduacao = { id: uid(), kyu: form.kyuAtual, faixa: form.faixaAtual, data: novaGradData }
+            set({ graduacoes: [...form.graduacoes, g] })
+          }}>+ Registrar graduação</button></div>
+          <ul>{form.graduacoes.map((g) => <li key={g.id}>{g.kyu} · Faixa {g.faixa} — {g.data}</li>)}</ul>
+
+          <div className="row" style={{ marginTop: 16 }}>
+            <button className="btn" onClick={salvar}>Salvar professor</button>
+            <button className="btn ghost" onClick={() => setForm(null)}>Cancelar</button>
+            <label><input type="checkbox" checked={form.ativo} onChange={(e) => set({ ativo: e.target.checked })} /> Ativo</label>
+          </div>
+        </div>
+      )}
     </div>
   )
 }
