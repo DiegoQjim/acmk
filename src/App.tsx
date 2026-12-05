@@ -275,6 +275,7 @@ export default function App() {
               <p><strong>{convocados.length}</strong> convocados · <strong>{convocadosConfirmados}</strong> confirmados · <strong>{convocadosAguardando}</strong> aguardando</p>
               <button className="btn" onClick={() => setTab('convocacoes')}>Ver convocações</button>
             </div>
+            <AniversariantesCard db={db} />
           </>
         )}
 
@@ -285,6 +286,34 @@ export default function App() {
         {tab === 'pagamentos' && <PagamentosTab db={db} update={update} />}
         {tab === 'convocacoes' && <ConvocacoesTab db={db} update={update} />}
       </div>
+    </div>
+  )
+}
+
+/** Aniversariantes do mês: só nome, graduação, turma e data do aniversário.
+ * Filtra alunos ativos com data de nascimento no mês atual, ordenados pelo
+ * dia do mês. Alunos sem data de nascimento não aparecem. */
+function AniversariantesCard({ db }: { db: DB }) {
+  const mesAtual = hojeISO().slice(5, 7)
+  const aniversariantes = db.alunos
+    .filter((a) => a.ativo && a.dataNascimento && a.dataNascimento.slice(5, 7) === mesAtual)
+    .sort((x, y) => Number(x.dataNascimento.slice(8, 10)) - Number(y.dataNascimento.slice(8, 10)))
+  const nomeMes = new Date().toLocaleString('pt-BR', { month: 'long' })
+  return (
+    <div className="card"><h2>Aniversariantes do mês — {nomeMes}</h2>
+      {aniversariantes.length ? (
+        <table><thead><tr><th>Aluno</th><th>Graduação</th><th>Turma</th><th>Aniversário</th></tr></thead>
+        <tbody>{aniversariantes.map((a) => (
+          <tr key={a.id}>
+            <td>{a.nome}</td>
+            <td>{a.kyuAtual} · Faixa {a.faixaAtual}</td>
+            <td>{db.turmas.find((t) => t.id === a.turmaId)?.nome || '—'}</td>
+            <td>{a.dataNascimento.slice(8, 10)}/{a.dataNascimento.slice(5, 7)}</td>
+          </tr>
+        ))}</tbody></table>
+      ) : (
+        <p>Nenhum aniversariante neste mês.</p>
+      )}
     </div>
   )
 }
@@ -429,6 +458,7 @@ function AlunosTab({ db, update, filtrados, abrirAlunoId, onAbrirAluno }: { db: 
   const emailContato = (a: Aluno) => (a.responsavel1.email || a.email)
   return (
     <div>
+      <AniversariantesCard db={db} />
       <div className="card"><div className="row" style={{ justifyContent: 'space-between' }}>
         <h2>Alunos ({filtrados.length})</h2>
         <button className="btn" onClick={() => { setDetalhe(null); setForm(emptyAluno()) }}>+ Adicionar aluno</button>
@@ -673,6 +703,8 @@ function ConvocacoesTab({ db, update }: { db: DB; update: (fn: (d: DB) => DB) =>
   const [horario, setHorario] = useState('09:00')
   const [local, setLocal] = useState('Dojo ACMK')
   const [obs, setObs] = useState('')
+  const [imagemDataUrl, setImagemDataUrl] = useState('')
+  const [imagemNome, setImagemNome] = useState('')
   const alunoDe = (id: string) => db.alunos.find((a) => a.id === id)
   return (
     <div className="card"><h2>Convocações para exame de faixa</h2>
@@ -683,10 +715,19 @@ function ConvocacoesTab({ db, update }: { db: DB; update: (fn: (d: DB) => DB) =>
       <div style={{ flex: 1 }}><label>Horário</label><input type="time" value={horario} onChange={(e) => setHorario(e.target.value)} /></div></div>
       <label>Local</label><input value={local} onChange={(e) => setLocal(e.target.value)} />
       <label>Observações</label><input value={obs} onChange={(e) => setObs(e.target.value)} />
+      <label>Imagem do convite (opcional)</label>
+      {imagemDataUrl && <div className="row"><img src={imagemDataUrl} alt="Imagem do convite" style={{ maxWidth: '100%', maxHeight: 240, objectFit: 'contain', borderRadius: 8 }} /></div>}
+      <div className="row">
+        <label className="btn small dark" style={{ textAlign: 'center' }}>Escolher imagem da galeria<input type="file" accept="image/*" style={{ display: 'none' }} onChange={async (e) => { const f = e.target.files?.[0]; if (f) { setImagemDataUrl(await fileToDataUrl(f)); setImagemNome(f.name) } }} /></label>
+        <label className="btn small ghost" style={{ textAlign: 'center' }}>Câmera do celular<input type="file" accept="image/*" capture="environment" style={{ display: 'none' }} onChange={async (e) => { const f = e.target.files?.[0]; if (f) { setImagemDataUrl(await fileToDataUrl(f)); setImagemNome(f.name) } }} /></label>
+        {imagemDataUrl && <button type="button" className="btn small ghost" onClick={() => { setImagemDataUrl(''); setImagemNome('') }}>Remover imagem</button>}
+      </div>
       <p><strong>Prévia do convite:</strong> Olá! A ACMK convoca {alunoDe(alunoId)?.nome || 'o aluno'} para o exame de faixa {faixaDeKyu(kyu)} ({kyu}) no dia {data} às {horario}, no {local}. Por favor, confirme a presença.</p>
+      {imagemDataUrl && <p>A imagem acima vai junto com o convite — ela aparece aqui na prévia e fica guardada na convocação.</p>}
       <button className="btn" onClick={() => {
         if (!alunoId) return alert('Escolha um aluno.')
-        update((d) => { d.convocacoes.push({ id: uid(), alunoId, kyu, faixa: faixaDeKyu(kyu), data, horario, local, observacoes: obs, conviteEnviado: false, statusConfirmacao: 'aguardando', infoConfirmacao: '' }); return d })
+        update((d) => { d.convocacoes.push({ id: uid(), alunoId, kyu, faixa: faixaDeKyu(kyu), data, horario, local, observacoes: obs, imagemDataUrl: imagemDataUrl || undefined, imagemNome: imagemNome || undefined, conviteEnviado: false, statusConfirmacao: 'aguardando', infoConfirmacao: '' }); return d })
+        setImagemDataUrl(''); setImagemNome(''); setObs('')
       }}>+ Convocar aluno</button>
 
       {db.convocacoes.map((c) => { const a = alunoDe(c.alunoId); if (!a) return null
@@ -695,10 +736,17 @@ function ConvocacoesTab({ db, update }: { db: DB; update: (fn: (d: DB) => DB) =>
         return (
           <div key={c.id} className="card" style={{ background: '#fafafa' }}>
             <strong>{a.nome}</strong> — {c.kyu} · Faixa {c.faixa} — {c.data} {c.horario} — {c.local}
+            {c.imagemDataUrl && <div className="row"><img src={c.imagemDataUrl} alt={`Imagem do convite de ${a.nome}`} style={{ maxWidth: '100%', maxHeight: 240, objectFit: 'contain', borderRadius: 8 }} /></div>}
             <p>Status: <span className={`badge ${c.statusConfirmacao}`}>{c.statusConfirmacao === 'aguardando' ? 'Aguardando' : c.statusConfirmacao === 'confirmado' ? 'Confirmado' : 'Não vai'}</span> {c.conviteEnviado && `· Convite enviado em ${c.dataEnvioConvite}`}</p>
             <div className="row">
               <a className="btn small" target="_blank" rel="noreferrer" href={waLink(tel, msg)} onClick={() => update((d) => { const x = d.convocacoes.find((y) => y.id === c.id); if (x) { x.conviteEnviado = true; x.dataEnvioConvite = hojeISO() } return d })}>Enviar convite no WhatsApp</a>
               <a className="btn small ghost" href={mailtoLink(a.responsavel1.email || a.email, `ACMK - Convocação exame de faixa - ${a.nome}`, msg)}>Enviar por e-mail</a>
+            </div>
+            {c.imagemDataUrl && <p style={{ fontSize: 13 }}>A imagem não vai junto pelo link do WhatsApp: depois que o WhatsApp abrir, anexe a imagem do convite na conversa.</p>}
+            <label>Imagem do convite</label>
+            <div className="row">
+              <label className="btn small dark" style={{ textAlign: 'center' }}>{c.imagemDataUrl ? 'Trocar imagem' : 'Adicionar imagem'}<input type="file" accept="image/*" style={{ display: 'none' }} onChange={async (e) => { const f = e.target.files?.[0]; if (!f) return; const url = await fileToDataUrl(f); update((d) => { const x = d.convocacoes.find((y) => y.id === c.id); if (x) { x.imagemDataUrl = url; x.imagemNome = f.name } return d }) }} /></label>
+              {c.imagemDataUrl && <button type="button" className="btn small ghost" onClick={() => update((d) => { const x = d.convocacoes.find((y) => y.id === c.id); if (x) { x.imagemDataUrl = undefined; x.imagemNome = undefined } return d })}>Remover imagem</button>}
             </div>
             <h3>Confirmação de presença no exame</h3>
             <label>Status</label>

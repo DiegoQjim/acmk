@@ -117,6 +117,10 @@ create table if not exists public.parcelas_exame (
 -- Parcela paga registra a data do pagamento (usada no "Recebido no mês").
 alter table public.parcelas_exame add column if not exists pago_em date;
 
+-- Imagem do convite de exame de faixa (anexada à convocação).
+alter table public.convocacoes add column if not exists imagem_data_url text;
+alter table public.convocacoes add column if not exists imagem_nome text;
+
 create table if not exists public.convocacoes (
   id uuid primary key default gen_random_uuid(),
   aluno_id uuid not null references public.alunos(id) on delete cascade,
@@ -126,6 +130,8 @@ create table if not exists public.convocacoes (
   horario time,
   local text default 'Dojo ACMK',
   observacoes text default '',
+  imagem_data_url text,
+  imagem_nome text,
   convite_enviado boolean not null default false,
   data_envio_convite date,
   status_confirmacao text not null default 'aguardando'

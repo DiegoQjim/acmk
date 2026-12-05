@@ -166,6 +166,8 @@ export interface Convocacao {
   horario: string
   local: string
   observacoes: string
+  imagemDataUrl?: string
+  imagemNome?: string
   conviteEnviado: boolean
   dataEnvioConvite?: string
   statusConfirmacao: StatusConvocacao

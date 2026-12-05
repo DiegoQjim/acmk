@@ -157,10 +157,16 @@ npm run preview
   número do responsável ou do aluno, com mensagem pronta) e por e-mail
   (`mailto`, abre o app de e-mail). **Exame de faixa:** valor total, à vista
   ou 2x–12x, prévia parcela a parcela com valor e vencimento, barra de progresso.
-- **Convocações:** aluno, faixa/kyu, data, horário, local, prévia do convite,
+- **Convocações:** aluno, faixa/kyu, data, horário, local, imagem do convite
+  (upload da galeria ou câmera do celular, aparece na prévia e na convocação
+  salva; o link do WhatsApp não anexa a imagem — depois que o WhatsApp abrir,
+  anexe a imagem na conversa), prévia do convite,
   envio pelo WhatsApp (abre o `wa.me` — não envia sozinho; é preciso tocar em
   enviar no WhatsApp), registro de “convite enviado”, confirmação de presença
   (Aguardando / Confirmado / Não vai + quem confirmou e como).
+- **Aniversariantes do mês:** no Início e na aba Alunos, lista os alunos que
+  fazem aniversário no mês atual (nome, graduação, turma e data do aniversário
+  dia/mês, ordenados pelo dia). Alunos sem data de nascimento não aparecem.
 
 > O envio por WhatsApp/e-mail abre o aplicativo com a mensagem pronta. O envio
 > automático, sem abrir o WhatsApp, só existe com a API oficial do WhatsApp
