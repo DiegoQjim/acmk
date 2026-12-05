@@ -1,0 +1,546 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import {
+  ADMIN_EMAILS,
+  ORDEM_FAIXAS,
+  faixaDeKyu,
+  type Aluno,
+  type Convocacao,
+  type DB,
+  type ExameFaixa,
+  type Graduacao,
+  type Mensalidade,
+  type Responsavel,
+  type Turma,
+} from './types'
+import {
+  fileToDataUrl,
+  formatarBRL,
+  hojeISO,
+  isSupabaseConfigured,
+  loadLocal,
+  mailtoLink,
+  mascaraCPF,
+  mascaraRG,
+  mascaraTelefone,
+  saveLocal,
+  somenteDigitos,
+  supabase,
+  syncToSupabase,
+  uid,
+  waLink,
+} from './store'
+
+type Tab = 'inicio' | 'turmas' | 'alunos' | 'presenca' | 'pagamentos' | 'convocacoes'
+
+const emptyResp = (): Responsavel => ({ nome: '', parentesco: '', telefone: '', whatsapp: '', email: '' })
+const emptyAluno = (): Aluno => ({
+  id: uid(), nome: '', dataNascimento: '', telefone: '', whatsapp: '', email: '',
+  endereco: '', cidade: '', cep: '', cpfNumero: '', rgNumero: '',
+  responsavel1: emptyResp(), responsavel2: emptyResp(), turmaId: '',
+  kyuAtual: '10º Kyu', faixaAtual: 'Branca', dataGraduacaoAtual: hojeISO(),
+  graduacoes: [], mensalidadeValor: 150, ativo: true, criadoEm: hojeISO(),
+})
+
+function CameraModal({ onCapture, onClose }: { onCapture: (d: string) => void; onClose: () => void }) {
+  const videoRef = useRef<HTMLVideoElement>(null)
+  const [error, setError] = useState('')
+  const [facing, setFacing] = useState<'environment' | 'user'>('environment')
+  useEffect(() => {
+    let stream: MediaStream | null = null
+    navigator.mediaDevices?.getUserMedia({ video: { facingMode: facing } })
+      .then((s) => { stream = s; if (videoRef.current) videoRef.current.srcObject = s })
+      .catch(() => setError('Não foi possível abrir a câmera neste navegador/aparelho. Use “Câmera do celular” ou a galeria.'))
+    return () => { stream?.getTracks().forEach((t) => t.stop()) }
+  }, [facing])
+  const capturar = () => {
+    const v = videoRef.current; if (!v) return
+    const c = document.createElement('canvas'); c.width = v.videoWidth; c.height = v.videoHeight
+    c.getContext('2d')?.drawImage(v, 0, 0)
+    onCapture(c.toDataURL('image/jpeg', 0.85)); onClose()
+  }
+  return (
+    <div className="modal"><div>
+      <h2>Tirar foto com a câmera</h2>
+      {error ? <p>{error}</p> : <video ref={videoRef} autoPlay playsInline muted />}
+      <div className="row">
+        <button className="btn" onClick={capturar}>Capturar</button>
+        <button className="btn dark" onClick={() => setFacing(facing === 'environment' ? 'user' : 'environment')}>Trocar câmera</button>
+        <button className="btn ghost" onClick={onClose}>Fechar</button>
+      </div>
+    </div></div>
+  )
+}
+
+export default function App() {
+  const [db, setDb] = useState<DB>(() => loadLocal())
+  const [tab, setTab] = useState<Tab>('inicio')
+  const [busca, setBusca] = useState('')
+  const [user, setUser] = useState<string>(() => localStorage.getItem('acmk-user') || '')
+  const [supaUser, setSupaUser] = useState<string>('')
+  const [loginEmail, setLoginEmail] = useState('')
+  const [loginSenha, setLoginSenha] = useState('')
+  const [loginMsg, setLoginMsg] = useState('')
+
+  useEffect(() => { saveLocal(db); syncToSupabase(db) }, [db])
+  useEffect(() => {
+    if (!supabase) return
+    supabase.auth.getSession().then(({ data }) => setSupaUser(data.session?.user.email ?? ''))
+    const { data: sub } = supabase.auth.onAuthStateChange((_e, s) => setSupaUser(s?.user.email ?? ''))
+    return () => sub.subscription.unsubscribe()
+  }, [])
+
+  const update = (fn: (d: DB) => DB) => setDb((prev) => fn(structuredClone(prev)))
+  const alunosAtivos = db.alunos.filter((a) => a.ativo)
+  const hoje = hojeISO()
+  const mesAtual = hoje.slice(0, 7)
+  const presentesHoje = db.presencas.filter((p) => p.data === hoje && p.presente).length
+  const mensPendentes = db.mensalidades.filter((m) => m.status !== 'pago')
+  const recebidoMes = db.mensalidades.filter((m) => m.competencia === mesAtual && m.status === 'pago').reduce((s, m) => s + m.valor, 0)
+    + db.exames.flatMap((e) => e.parcelasDetalhe).filter((p) => p.status === 'pago').reduce((s, p) => s + p.valor, 0)
+  const convocados = db.convocacoes
+  const convocadosConfirmados = convocados.filter((c) => c.statusConfirmacao === 'confirmado').length
+  const convocadosAguardando = convocados.filter((c) => c.statusConfirmacao === 'aguardando').length
+
+  const buscaNorm = busca.toLowerCase()
+  const alunosFiltrados = alunosAtivos.filter((a) =>
+    !buscaNorm ||
+    a.nome.toLowerCase().includes(buscaNorm) ||
+    a.responsavel1.nome.toLowerCase().includes(buscaNorm) ||
+    somenteDigitos(a.whatsapp).includes(somenteDigitos(busca)) ||
+    somenteDigitos(a.cpfNumero).includes(somenteDigitos(busca)) ||
+    somenteDigitos(a.rgNumero).includes(somenteDigitos(busca)),
+  )
+
+  // ---------- Auth ----------
+  if (isSupabaseConfigured && !supaUser) {
+    return (
+      <div className="container"><div className="card" style={{ maxWidth: 480, margin: '40px auto' }}>
+        <h1>ACMK</h1><p><strong>Associação Corpo e Mente de Karatê</strong></p>
+        <p>Entrar com e-mail e senha de administrador. Somente os 3 administradores cadastrados têm acesso.</p>
+        <label>E-mail</label>
+        <input value={loginEmail} onChange={(e) => setLoginEmail(e.target.value)} placeholder="seu@email.com" />
+        <label>Senha</label>
+        <input type="password" value={loginSenha} onChange={(e) => setLoginSenha(e.target.value)} />
+        {loginMsg && <p>{loginMsg}</p>}
+        <div className="row" style={{ marginTop: 12 }}>
+          <button className="btn" onClick={async () => {
+            if (!ADMIN_EMAILS.includes(loginEmail.trim().toLowerCase())) { setLoginMsg('Este e-mail não é um administrador da ACMK.'); return }
+            const { error } = await supabase!.auth.signInWithPassword({ email: loginEmail.trim(), password: loginSenha })
+            setLoginMsg(error ? `Não foi possível entrar: ${error.message}` : '')
+          }}>Entrar</button>
+        </div>
+        <p style={{ fontSize: 13 }}>Primeiro acesso: crie os usuários no Supabase (Authentication → Add user) e envie o link de confirmação, conforme o README.</p>
+      </div></div>
+    )
+  }
+  if (!isSupabaseConfigured && !user) {
+    return (
+      <div className="container"><div className="card" style={{ maxWidth: 520, margin: '40px auto' }}>
+        <h1>ACMK</h1><p><strong>Associação Corpo e Mente de Karatê</strong></p>
+        <div className="banner">Modo local (sem Supabase configurado). Os dados ficam neste navegador. Para uso por 3 administradores em vários aparelhos, configure o Supabase conforme o README.</div>
+        <label>Quem está usando? (modo local, sem senha)</label>
+        <select value="" onChange={(e) => { setUser(e.target.value); localStorage.setItem('acmk-user', e.target.value) }}>
+          <option value="">Escolher administrador…</option>
+          {ADMIN_EMAILS.map((e) => <option key={e} value={e}>{e}</option>)}
+        </select>
+      </div></div>
+    )
+  }
+  const usuarioAtual = supaUser || user
+
+  return (
+    <div>
+      <div className="topbar">
+        <strong>ACMK <span>— Associação Corpo e Mente de Karatê</span></strong>
+        <span style={{ fontSize: 13 }}>{usuarioAtual} · Administrador · <button className="btn small ghost" onClick={async () => {
+          if (supabase) await supabase.auth.signOut()
+          localStorage.removeItem('acmk-user'); setUser(''); setSupaUser('')
+        }}>Sair</button></span>
+      </div>
+
+      <div className="hero">
+        <p style={{ margin: 0, color: '#ff6b6b', fontWeight: 700 }}>ACMK — ASSOCIAÇÃO CORPO E MENTE DE KARATÊ</p>
+        <h1>Alunos <span>e turmas</span></h1>
+        <p>Busque um aluno por nome, responsável, WhatsApp, CPF ou RG.</p>
+        <input value={busca} onChange={(e) => setBusca(e.target.value)} placeholder="Buscar aluno…" style={{ maxWidth: 520 }} />
+        <div className="grid" style={{ marginTop: 20 }}>
+          <div className="stat"><span>Alunos ativos</span><b>{alunosAtivos.length}</b></div>
+          <div className="stat"><span>Turmas</span><b>{db.turmas.length}</b></div>
+          <div className="stat"><span>Presentes hoje</span><b>{presentesHoje}</b></div>
+          <div className="stat"><span>Mensalidades pendentes</span><b>{mensPendentes.length}</b></div>
+          <div className="stat"><span>Recebido no mês</span><b>{formatarBRL(recebidoMes)}</b></div>
+          <div className="stat"><span>Convocados p/ exame</span><b>{convocados.length}</b><span style={{ color: '#fff' }}>{convocadosConfirmados} confirmados · {convocadosAguardando} aguardando</span></div>
+        </div>
+      </div>
+
+      <div className="nav">
+        {([['inicio', 'Início'], ['turmas', 'Turmas'], ['alunos', 'Alunos'], ['presenca', 'Presença'], ['pagamentos', 'Pagamentos'], ['convocacoes', 'Convocações']] as [Tab, string][]).map(([k, label]) => (
+          <button key={k} className={tab === k ? 'active' : ''} onClick={() => setTab(k)}>{label}</button>
+        ))}
+      </div>
+
+      <div className="container">
+        {!isSupabaseConfigured && <div className="banner">Modo local: dados salvos neste navegador. Configure o Supabase (ver README) para sincronizar entre aparelhos e liberar os 3 administradores.</div>}
+
+        {tab === 'inicio' && (
+          <>
+            <div className="card"><h2>Alunos por faixa</h2>
+              <div className="grid">{ORDEM_FAIXAS.map((k) => {
+                const n = alunosAtivos.filter((a) => a.faixaAtual === k.faixa).length
+                return <div key={k.kyu}><strong>{k.kyu} — {k.faixa}</strong><div className="progress"><i style={{ width: `${alunosAtivos.length ? (n / alunosAtivos.length) * 100 : 0}%` }} /></div><span>{n} alunos</span></div>
+              })}</div>
+            </div>
+            <div className="card"><h2>Ordem das faixas</h2><p>{ORDEM_FAIXAS.map((k) => `${k.kyu} ${k.faixa}`).join(' · ')}</p>
+              <p style={{ fontSize: 13 }}>Não há faixa azul na ACMK — ela foi substituída pela faixa verde (5º Kyu).</p></div>
+            <div className="card"><h2>Convocados para exame</h2>
+              <p><strong>{convocados.length}</strong> convocados · <strong>{convocadosConfirmados}</strong> confirmados · <strong>{convocadosAguardando}</strong> aguardando</p>
+              <button className="btn" onClick={() => setTab('convocacoes')}>Ver convocações</button>
+            </div>
+          </>
+        )}
+
+        {tab === 'turmas' && <TurmasTab db={db} update={update} />}
+        {tab === 'alunos' && <AlunosTab db={db} update={update} filtrados={alunosFiltrados} />}
+        {tab === 'presenca' && <PresencaTab db={db} update={update} />}
+        {tab === 'pagamentos' && <PagamentosTab db={db} update={update} />}
+        {tab === 'convocacoes' && <ConvocacoesTab db={db} update={update} />}
+      </div>
+    </div>
+  )
+}
+
+function TurmasTab({ db, update }: { db: DB; update: (fn: (d: DB) => DB) => void }) {
+  const [nome, setNome] = useState(''); const [dias, setDias] = useState('Segunda e Quarta')
+  const [ini, setIni] = useState('19:00'); const [fim, setFim] = useState('20:00')
+  const [sensei, setSensei] = useState(''); const [cap, setCap] = useState(30)
+  return (
+    <div className="card"><h2>Turmas</h2>
+      <label>Nome da turma</label><input value={nome} onChange={(e) => setNome(e.target.value)} placeholder="Ex.: Infantil — 18h" />
+      <label>Dias</label><input value={dias} onChange={(e) => setDias(e.target.value)} />
+      <div className="row"><div style={{ flex: 1 }}><label>Início</label><input type="time" value={ini} onChange={(e) => setIni(e.target.value)} /></div>
+      <div style={{ flex: 1 }}><label>Fim</label><input type="time" value={fim} onChange={(e) => setFim(e.target.value)} /></div></div>
+      <label>Sensei</label><input value={sensei} onChange={(e) => setSensei(e.target.value)} />
+      <label>Capacidade</label><input type="number" value={cap} onChange={(e) => setCap(Number(e.target.value))} />
+      <div className="row" style={{ marginTop: 12 }}><button className="btn" onClick={() => {
+        if (!nome.trim()) return alert('Informe o nome da turma.')
+        update((d) => { d.turmas.push({ id: uid(), nome, dias, horarioInicio: ini, horarioFim: fim, sensei, capacidade: cap }); return d })
+        setNome(''); setSensei('')
+      }}>Adicionar turma</button></div>
+      <table style={{ marginTop: 16 }}><thead><tr><th>Turma</th><th>Dias</th><th>Horário</th><th>Sensei</th><th>Alunos</th><th></th></tr></thead>
+      <tbody>{db.turmas.map((t) => (
+        <tr key={t.id}><td>{t.nome}</td><td>{t.dias}</td><td>{t.horarioInicio}–{t.horarioFim}</td><td>{t.sensei}</td>
+        <td>{db.alunos.filter((a) => a.turmaId === t.id && a.ativo).length}/{t.capacidade}</td>
+        <td><button className="btn small ghost" onClick={() => update((d) => { d.turmas = d.turmas.filter((x) => x.id !== t.id); return d })}>Excluir</button></td></tr>
+      ))}</tbody></table>
+      {!db.turmas.length && <p>Nenhuma turma ainda. Crie a primeira acima.</p>}
+    </div>
+  )
+}
+
+function AlunosTab({ db, update, filtrados }: { db: DB; update: (fn: (d: DB) => DB) => void; filtrados: Aluno[] }) {
+  const [form, setForm] = useState<Aluno | null>(null)
+  const [detalhe, setDetalhe] = useState<Aluno | null>(null)
+  const [showCamera, setShowCamera] = useState(false)
+  const [cameraDoc, setCameraDoc] = useState<'foto' | 'cpf' | 'rg' | null>(null)
+  const [novaGradData, setNovaGradData] = useState(hojeISO())
+  const set = (patch: Partial<Aluno>) => setForm((f) => (f ? { ...f, ...patch } : f))
+  const salvar = () => {
+    if (!form || !form.nome.trim()) return alert('Informe o nome do aluno.')
+    update((d) => {
+      const i = d.alunos.findIndex((a) => a.id === form.id)
+      if (i >= 0) d.alunos[i] = form; else d.alunos.push(form)
+      return d
+    })
+    setForm(null); alert('Aluno salvo.')
+  }
+  const contato = (a: Aluno) => (a.responsavel1.whatsapp || a.responsavel1.telefone || a.whatsapp)
+  const emailContato = (a: Aluno) => (a.responsavel1.email || a.email)
+  return (
+    <div>
+      <div className="card"><div className="row" style={{ justifyContent: 'space-between' }}>
+        <h2>Alunos ({filtrados.length})</h2>
+        <button className="btn" onClick={() => { setDetalhe(null); setForm(emptyAluno()) }}>+ Adicionar aluno</button>
+      </div>
+      <table><thead><tr><th>Aluno</th><th>Faixa</th><th>Turma</th><th>WhatsApp</th><th></th></tr></thead>
+      <tbody>{filtrados.map((a) => (
+        <tr key={a.id}>
+          <td>{a.fotoDataUrl && <img className="avatar" style={{ width: 36, height: 36, verticalAlign: 'middle', marginRight: 8 }} src={a.fotoDataUrl} alt="" />} {a.nome}</td>
+          <td>{a.kyuAtual} · {a.faixaAtual}</td>
+          <td>{db.turmas.find((t) => t.id === a.turmaId)?.nome || '—'}</td>
+          <td>{a.whatsapp}</td>
+          <td><div className="row">
+            <button className="btn small" onClick={() => setDetalhe(a)}>Ver</button>
+            <button className="btn small dark" onClick={() => { setDetalhe(null); setForm(structuredClone(a)) }}>Editar</button>
+            <a className="btn small" style={{ textDecoration: 'none' }} target="_blank" rel="noreferrer" href={waLink(contato(a), `Olá! Aqui é da ACMK - Associação Corpo e Mente de Karatê, sobre ${a.nome}.`)}>WhatsApp</a>
+            <a className="btn small ghost" style={{ textDecoration: 'none' }} href={mailtoLink(emailContato(a), `ACMK - ${a.nome}`, `Olá! Aqui é da ACMK - Associação Corpo e Mente de Karatê, sobre ${a.nome}.`)}>E-mail</a>
+          </div></td>
+        </tr>
+      ))}</tbody></table>
+      {!filtrados.length && <p>Nenhum aluno encontrado. Use a busca no topo ou cadastre o primeiro aluno.</p>}
+      </div>
+
+      {detalhe && (
+        <div className="card"><h2>Ficha do aluno</h2>
+          <div className="row">{detalhe.fotoDataUrl && <img className="avatar" src={detalhe.fotoDataUrl} alt={`Foto de ${detalhe.nome}`} />}
+          <div><strong>{detalhe.nome}</strong><br />{detalhe.kyuAtual} · Faixa {detalhe.faixaAtual} · desde {detalhe.dataGraduacaoAtual}<br />
+          Turma: {db.turmas.find((t) => t.id === detalhe.turmaId)?.nome || '—'}</div></div>
+          <h3>Falar com aluno e responsáveis</h3>
+          <div className="row">
+            <a className="btn small" target="_blank" rel="noreferrer" href={waLink(detalhe.whatsapp, `Olá ${detalhe.nome}! Aqui é da ACMK.`)}>WhatsApp do aluno</a>
+            <a className="btn small" target="_blank" rel="noreferrer" href={waLink(detalhe.responsavel1.whatsapp, `Olá! Aqui é da ACMK, sobre ${detalhe.nome}.`)}>WhatsApp do responsável</a>
+            <a className="btn small ghost" href={mailtoLink(detalhe.email, `ACMK - ${detalhe.nome}`, 'Olá!')}>E-mail do aluno</a>
+            <a className="btn small ghost" href={mailtoLink(detalhe.responsavel1.email, `ACMK - ${detalhe.nome}`, 'Olá!')}>E-mail do responsável</a>
+          </div>
+          <p><strong>Endereço:</strong> {detalhe.endereco} — {detalhe.cidade} {detalhe.cep}</p>
+          <p><strong>CPF:</strong> {detalhe.cpfNumero || '—'} {detalhe.cpfImagemDataUrl && <a href={detalhe.cpfImagemDataUrl} target="_blank" rel="noreferrer">ver imagem</a>}</p>
+          <p><strong>RG:</strong> {detalhe.rgNumero || '—'} {detalhe.rgImagemDataUrl && <a href={detalhe.rgImagemDataUrl} target="_blank" rel="noreferrer">ver imagem</a>}</p>
+          <p><strong>Responsável 1:</strong> {detalhe.responsavel1.nome} ({detalhe.responsavel1.parentesco}) — {detalhe.responsavel1.telefone} / {detalhe.responsavel1.whatsapp} / {detalhe.responsavel1.email}</p>
+          {detalhe.responsavel2.nome && <p><strong>Responsável 2:</strong> {detalhe.responsavel2.nome} ({detalhe.responsavel2.parentesco}) — {detalhe.responsavel2.telefone} / {detalhe.responsavel2.whatsapp}</p>}
+          <h3>Histórico de graduações</h3>
+          <ul>{detalhe.graduacoes.map((g) => <li key={g.id}>{g.kyu} · Faixa {g.faixa} — {g.data}</li>)}</ul>
+          {!detalhe.graduacoes.length && <p>Sem histórico registrado.</p>}
+          <button className="btn ghost" onClick={() => setDetalhe(null)}>Fechar</button>
+        </div>
+      )}
+
+      {form && (
+        <div className="card"><h2>{db.alunos.some((a) => a.id === form.id) ? 'Editar aluno' : 'Adicionar aluno'}</h2>
+          <h3>Foto e documentos</h3>
+          <div className="row">{form.fotoDataUrl && <img className="avatar" src={form.fotoDataUrl} alt="Foto do aluno" />}</div>
+          <div className="row">
+            <button className="btn small" onClick={() => { setCameraDoc('foto'); setShowCamera(true) }}>Tirar foto com a câmera</button>
+            <label className="btn small dark" style={{ textAlign: 'center' }}>Câmera do celular<input type="file" accept="image/*" capture="environment" style={{ display: 'none' }} onChange={async (e) => { const f = e.target.files?.[0]; if (f) set({ fotoDataUrl: await fileToDataUrl(f), fotoNome: f.name }) }} /></label>
+            <label className="btn small ghost" style={{ textAlign: 'center' }}>Escolher da galeria<input type="file" accept="image/*" style={{ display: 'none' }} onChange={async (e) => { const f = e.target.files?.[0]; if (f) set({ fotoDataUrl: await fileToDataUrl(f), fotoNome: f.name }) }} /></label>
+          </div>
+          <div className="row">
+            <div style={{ flex: 1 }}><label>Número do CPF</label><input value={form.cpfNumero} onChange={(e) => set({ cpfNumero: mascaraCPF(e.target.value) })} placeholder="000.000.000-00" /></div>
+            <div style={{ flex: 1 }}><label>Número da identidade (RG)</label><input value={form.rgNumero} onChange={(e) => set({ rgNumero: mascaraRG(e.target.value) })} placeholder="00.000.000-0" /></div>
+          </div>
+          <div className="row">
+            <label className="btn small ghost" style={{ textAlign: 'center' }}>Foto do CPF<input type="file" accept="image/*,.pdf" style={{ display: 'none' }} onChange={async (e) => { const f = e.target.files?.[0]; if (f) set({ cpfImagemDataUrl: await fileToDataUrl(f), cpfImagemNome: f.name }) }} /></label>
+            <label className="btn small ghost" style={{ textAlign: 'center' }}>Foto do RG<input type="file" accept="image/*,.pdf" style={{ display: 'none' }} onChange={async (e) => { const f = e.target.files?.[0]; if (f) set({ rgImagemDataUrl: await fileToDataUrl(f), rgImagemNome: f.name }) }} /></label>
+            <button className="btn small dark" onClick={() => { setCameraDoc('cpf'); setShowCamera(true) }}>Tirar foto do CPF</button>
+          </div>
+          {form.cpfImagemNome && <p>CPF: {form.cpfImagemNome}</p>}{form.rgImagemNome && <p>RG: {form.rgImagemNome}</p>}
+
+          <h3>Dados pessoais</h3>
+          <label>Nome completo</label><input value={form.nome} onChange={(e) => set({ nome: e.target.value })} />
+          <label>Data de nascimento</label><input type="date" value={form.dataNascimento} onChange={(e) => set({ dataNascimento: e.target.value })} />
+          <label>Turma</label><select value={form.turmaId} onChange={(e) => set({ turmaId: e.target.value })}><option value="">Sem turma</option>{db.turmas.map((t) => <option key={t.id} value={t.id}>{t.nome}</option>)}</select>
+          <label>Valor da mensalidade (R$)</label><input type="number" value={form.mensalidadeValor} onChange={(e) => set({ mensalidadeValor: Number(e.target.value) })} />
+
+          <h3>Graduação atual</h3>
+          <label>Kyu</label><select value={form.kyuAtual} onChange={(e) => set({ kyuAtual: e.target.value, faixaAtual: faixaDeKyu(e.target.value) })}>{ORDEM_FAIXAS.map((k) => <option key={k.kyu} value={k.kyu}>{k.kyu} — Faixa {k.faixa}</option>)}</select>
+          <p>Faixa atual: <strong>{form.faixaAtual}</strong></p>
+          <label>Data da graduação atual</label><input type="date" value={form.dataGraduacaoAtual} onChange={(e) => set({ dataGraduacaoAtual: e.target.value })} />
+          <div className="row"><div style={{ flex: 1 }}><label>Adicionar graduação ao histórico (data)</label><input type="date" value={novaGradData} onChange={(e) => setNovaGradData(e.target.value)} /></div>
+          <button className="btn dark" style={{ marginTop: 28 }} onClick={() => {
+            const g: Graduacao = { id: uid(), kyu: form.kyuAtual, faixa: form.faixaAtual, data: novaGradData }
+            set({ graduacoes: [...form.graduacoes, g] })
+          }}>+ Registrar graduação</button></div>
+          <ul>{form.graduacoes.map((g) => <li key={g.id}>{g.kyu} · {g.faixa} — {g.data}</li>)}</ul>
+
+          <h3>Contato</h3>
+          <label>Telefone de contato</label><input value={form.telefone} onChange={(e) => set({ telefone: mascaraTelefone(e.target.value) })} />
+          <label>WhatsApp</label><input value={form.whatsapp} onChange={(e) => set({ whatsapp: mascaraTelefone(e.target.value) })} />
+          <label>E-mail</label><input value={form.email} onChange={(e) => set({ email: e.target.value })} />
+
+          <h3>Endereço</h3>
+          <label>Endereço</label><input value={form.endereco} onChange={(e) => set({ endereco: e.target.value })} />
+          <div className="row"><div style={{ flex: 1 }}><label>Cidade</label><input value={form.cidade} onChange={(e) => set({ cidade: e.target.value })} /></div>
+          <div style={{ flex: 1 }}><label>CEP</label><input value={form.cep} onChange={(e) => set({ cep: e.target.value })} /></div></div>
+
+          <h3>Responsáveis</h3>
+          {([1, 2] as const).map((n) => {
+            const r = n === 1 ? form.responsavel1 : form.responsavel2
+            const setR = (p: Partial<Responsavel>) => set(n === 1 ? { responsavel1: { ...r, ...p } } : { responsavel2: { ...r, ...p } })
+            return (<div key={n}>
+              <label>Responsável {n} — Nome</label><input value={r.nome} onChange={(e) => setR({ nome: e.target.value })} />
+              <label>Parentesco</label><input value={r.parentesco} onChange={(e) => setR({ parentesco: e.target.value })} placeholder="Mãe, pai, responsável…" />
+              <div className="row"><div style={{ flex: 1 }}><label>Telefone</label><input value={r.telefone} onChange={(e) => setR({ telefone: mascaraTelefone(e.target.value) })} /></div>
+              <div style={{ flex: 1 }}><label>WhatsApp</label><input value={r.whatsapp} onChange={(e) => setR({ whatsapp: mascaraTelefone(e.target.value) })} /></div></div>
+              <label>E-mail</label><input value={r.email} onChange={(e) => setR({ email: e.target.value })} />
+            </div>)
+          })}
+
+          <div className="row" style={{ marginTop: 16 }}>
+            <button className="btn" onClick={salvar}>Salvar aluno</button>
+            <button className="btn ghost" onClick={() => setForm(null)}>Cancelar</button>
+            <label><input type="checkbox" checked={form.ativo} onChange={(e) => set({ ativo: e.target.checked })} /> Aluno ativo</label>
+          </div>
+          <p style={{ fontSize: 13 }}>Para aluno novo, salve o cadastro primeiro e depois volte para tirar a foto, se preferir.</p>
+        </div>
+      )}
+      {showCamera && <CameraModal onClose={() => { setShowCamera(false); setCameraDoc(null) }} onCapture={(d) => {
+        if (cameraDoc === 'cpf') setForm((f) => (f ? { ...f, cpfImagemDataUrl: d, cpfImagemNome: 'foto-cpf.jpg' } : f))
+        else if (cameraDoc === 'rg') setForm((f) => (f ? { ...f, rgImagemDataUrl: d, rgImagemNome: 'foto-rg.jpg' } : f))
+        else setForm((f) => (f ? { ...f, fotoDataUrl: d, fotoNome: 'foto-aluno.jpg' } : f))
+      }} />}
+    </div>
+  )
+}
+
+function PresencaTab({ db, update }: { db: DB; update: (fn: (d: DB) => DB) => void }) {
+  const [turmaId, setTurmaId] = useState(db.turmas[0]?.id ?? '')
+  const [data, setData] = useState(hojeISO())
+  const [marcados, setMarcados] = useState<Record<string, boolean>>({})
+  const alunos = db.alunos.filter((a) => a.turmaId === turmaId && a.ativo)
+  useEffect(() => {
+    const m: Record<string, boolean> = {}
+    db.presencas.filter((p) => p.turmaId === turmaId && p.data === data).forEach((p) => { m[p.alunoId] = p.presente })
+    setMarcados(m)
+  }, [turmaId, data, db])
+  return (
+    <div className="card"><h2>Presença</h2>
+      <label>Turma</label><select value={turmaId} onChange={(e) => setTurmaId(e.target.value)}>{db.turmas.map((t) => <option key={t.id} value={t.id}>{t.nome}</option>)}</select>
+      <label>Data</label><input type="date" value={data} onChange={(e) => setData(e.target.value)} />
+      {!db.turmas.length && <p>Crie uma turma primeiro.</p>}
+      {alunos.map((a) => (
+        <label key={a.id} style={{ color: '#111', fontWeight: 400, display: 'flex', gap: 8, alignItems: 'center' }}>
+          <input type="checkbox" style={{ width: 'auto' }} checked={!!marcados[a.id]} onChange={(e) => setMarcados({ ...marcados, [a.id]: e.target.checked })} /> {a.nome} — {a.kyuAtual} · {a.faixaAtual}
+        </label>
+      ))}
+      <button className="btn" style={{ marginTop: 12 }} onClick={() => {
+        update((d) => {
+          d.presencas = d.presencas.filter((p) => !(p.turmaId === turmaId && p.data === data))
+          alunos.forEach((a) => d.presencas.push({ id: uid(), turmaId, data, alunoId: a.id, presente: !!marcados[a.id] }))
+          return d
+        })
+        alert('Chamada salva.')
+      }}>Salvar chamada</button>
+    </div>
+  )
+}
+
+function PagamentosTab({ db, update }: { db: DB; update: (fn: (d: DB) => DB) => void }) {
+  const [competencia, setCompetencia] = useState(new Date().toISOString().slice(0, 7))
+  const [exAluno, setExAluno] = useState(db.alunos[0]?.id ?? '')
+  const [exKyu, setExKyu] = useState('8º Kyu')
+  const [exValor, setExValor] = useState(200)
+  const [exParcelas, setExParcelas] = useState(3)
+  const [exPrimeiro, setExPrimeiro] = useState(hojeISO())
+  const [exData, setExData] = useState(hojeISO())
+  const mens = db.mensalidades.filter((m) => m.competencia === competencia)
+  const alunoDe = (id: string) => db.alunos.find((a) => a.id === id)
+  const contato = (a?: { whatsapp: string; responsavel1: Responsavel }) => a?.responsavel1.whatsapp || a?.whatsapp || ''
+  // Prévia do parcelamento
+  const base = Math.floor((exValor / exParcelas) * 100) / 100
+  const resto = Math.round((exValor - base * (exParcelas - 1)) * 100) / 100
+  const previa = Array.from({ length: exParcelas }, (_, i) => {
+    const d = new Date(`${exPrimeiro}T12:00:00`); d.setMonth(d.getMonth() + i)
+    return { n: i + 1, valor: i === exParcelas - 1 ? resto : base, venc: d.toISOString().slice(0, 10) }
+  })
+  return (
+    <div>
+      <div className="card"><h2>Mensalidades</h2>
+        <label>Competência</label><input type="month" value={competencia} onChange={(e) => setCompetencia(e.target.value)} />
+        <button className="btn" onClick={() => {
+          update((d) => {
+            d.alunos.filter((a) => a.ativo).forEach((a) => {
+              if (!d.mensalidades.some((m) => m.alunoId === a.id && m.competencia === competencia)) {
+                d.mensalidades.push({ id: uid(), alunoId: a.id, competencia, valor: a.mensalidadeValor, vencimento: `${competencia}-10`, status: 'pendente' })
+              }
+            })
+            return d
+          })
+        }}>Gerar mensalidades do mês</button>
+        <table style={{ marginTop: 12 }}><thead><tr><th>Aluno</th><th>Valor</th><th>Vencimento</th><th>Status</th><th></th></tr></thead>
+        <tbody>{mens.map((m) => { const a = alunoDe(m.alunoId); if (!a) return null
+          const msg = `Olá! Aqui é da ACMK - Associação Corpo e Mente de Karatê. A mensalidade de ${competencia} de ${a.nome} (${formatarBRL(m.valor)}, vencimento ${m.vencimento}) está ${m.status}.`
+          return (<tr key={m.id}><td>{a.nome}</td><td>{formatarBRL(m.valor)}</td><td>{m.vencimento}</td>
+          <td><span className={`badge ${m.status}`}>{m.status}</span></td>
+          <td><div className="row">
+            {m.status !== 'pago' && <button className="btn small green" onClick={() => update((d) => { const x = d.mensalidades.find((y) => y.id === m.id); if (x) { x.status = 'pago'; x.pagoEm = hojeISO() } return d })}>Marcar pago</button>}
+            <a className="btn small" target="_blank" rel="noreferrer" href={waLink(contato(a), msg)}>Cobrar no WhatsApp</a>
+            <a className="btn small ghost" href={mailtoLink(a.responsavel1.email || a.email, `ACMK - Mensalidade ${competencia} - ${a.nome}`, msg)}>Cobrar por e-mail</a>
+          </div></td></tr>) })}</tbody></table>
+        {!mens.length && <p>Nenhuma mensalidade nesta competência. Toque em “Gerar mensalidades do mês”.</p>}
+      </div>
+
+      <div className="card"><h2>Exame de faixa</h2>
+        <p>Resumo: {db.exames.length} exames lançados · a receber {formatarBRL(db.exames.flatMap((e) => e.parcelasDetalhe).filter((p) => p.status !== 'pago').reduce((s, p) => s + p.valor, 0))} · recebido {formatarBRL(db.exames.flatMap((e) => e.parcelasDetalhe).filter((p) => p.status === 'pago').reduce((s, p) => s + p.valor, 0))}</p>
+        <label>Aluno</label><select value={exAluno} onChange={(e) => setExAluno(e.target.value)}>{db.alunos.map((a) => <option key={a.id} value={a.id}>{a.nome}</option>)}</select>
+        <label>Kyu do exame</label><select value={exKyu} onChange={(e) => setExKyu(e.target.value)}>{ORDEM_FAIXAS.map((k) => <option key={k.kyu} value={k.kyu}>{k.kyu} — Faixa {k.faixa}</option>)}</select>
+        <label>Data do exame</label><input type="date" value={exData} onChange={(e) => setExData(e.target.value)} />
+        <label>Valor total do exame (R$)</label><input type="number" value={exValor} onChange={(e) => setExValor(Number(e.target.value))} />
+        <label>Condição de pagamento</label><select value={exParcelas} onChange={(e) => setExParcelas(Number(e.target.value))}>{[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map((n) => <option key={n} value={n}>{n === 1 ? 'À vista' : `${n}x de ${formatarBRL(Math.floor((exValor / n) * 100) / 100)}`}</option>)}</select>
+        <label>Vencimento da primeira parcela</label><input type="date" value={exPrimeiro} onChange={(e) => setExPrimeiro(e.target.value)} />
+        <h3>Prévia do parcelamento</h3>
+        <ul>{previa.map((p) => <li key={p.n}>Parcela {p.n}: {formatarBRL(p.valor)} — vencimento {p.venc}</li>)}</ul>
+        <button className="btn" onClick={() => {
+          if (!exAluno) return alert('Escolha um aluno.')
+          const exameId = uid()
+          const exame: ExameFaixa = {
+            id: exameId, alunoId: exAluno, kyu: exKyu, faixa: faixaDeKyu(exKyu), dataExame: exData,
+            valorTotal: exValor, parcelas: exParcelas, primeiroVencimento: exPrimeiro,
+            parcelasDetalhe: previa.map((p) => ({ id: uid(), exameId, numero: p.n, valor: p.valor, vencimento: p.venc, status: 'pendente' })),
+            criadoEm: hojeISO(),
+          }
+          update((d) => { d.exames.push(exame); return d })
+        }}>+ Lançar exame</button>
+        {db.exames.map((e) => { const a = alunoDe(e.alunoId); const pagas = e.parcelasDetalhe.filter((p) => p.status === 'pago').length
+          return (<div key={e.id} className="card" style={{ background: '#fafafa' }}>
+            <strong>{a?.nome}</strong> — Exame {e.kyu} · Faixa {e.faixa} — {e.dataExame} — total {formatarBRL(e.valorTotal)}
+            <div className="progress"><i style={{ width: `${(pagas / e.parcelasDetalhe.length) * 100}%` }} /></div>
+            <span>{pagas}/{e.parcelasDetalhe.length} parcelas pagas</span>
+            <ul>{e.parcelasDetalhe.map((p) => (
+              <li key={p.id}>Parcela {p.numero}: {formatarBRL(p.valor)} — {p.vencimento} — <span className={`badge ${p.status}`}>{p.status}</span>{' '}
+                {p.status !== 'pago' && <button className="btn small green" onClick={() => update((d) => { const ex = d.exames.find((x) => x.id === e.id); const par = ex?.parcelasDetalhe.find((y) => y.id === p.id); if (par) par.status = 'pago'; return d })}>Marcar pago</button>}{' '}
+                <a className="btn small" target="_blank" rel="noreferrer" href={waLink(contato(a), `Olá! ACMK: parcela ${p.numero} do exame de faixa de ${a?.nome} (${formatarBRL(p.valor)}, vencimento ${p.vencimento}).`)}>Cobrar no WhatsApp</a>
+              </li>))}</ul>
+          </div>) })}
+      </div>
+    </div>
+  )
+}
+
+function ConvocacoesTab({ db, update }: { db: DB; update: (fn: (d: DB) => DB) => void }) {
+  const [alunoId, setAlunoId] = useState(db.alunos[0]?.id ?? '')
+  const [kyu, setKyu] = useState('8º Kyu')
+  const [data, setData] = useState(hojeISO())
+  const [horario, setHorario] = useState('09:00')
+  const [local, setLocal] = useState('Dojo ACMK')
+  const [obs, setObs] = useState('')
+  const alunoDe = (id: string) => db.alunos.find((a) => a.id === id)
+  return (
+    <div className="card"><h2>Convocações para exame de faixa</h2>
+      <p><strong>{db.convocacoes.length}</strong> convocados · <strong>{db.convocacoes.filter((c) => c.statusConfirmacao === 'confirmado').length}</strong> confirmados · <strong>{db.convocacoes.filter((c) => c.statusConfirmacao === 'aguardando').length}</strong> aguardando</p>
+      <label>Aluno</label><select value={alunoId} onChange={(e) => setAlunoId(e.target.value)}>{db.alunos.map((a) => <option key={a.id} value={a.id}>{a.nome}</option>)}</select>
+      <label>Faixa / Kyu do exame</label><select value={kyu} onChange={(e) => setKyu(e.target.value)}>{ORDEM_FAIXAS.map((k) => <option key={k.kyu} value={k.kyu}>{k.kyu} — Faixa {k.faixa}</option>)}</select>
+      <div className="row"><div style={{ flex: 1 }}><label>Data</label><input type="date" value={data} onChange={(e) => setData(e.target.value)} /></div>
+      <div style={{ flex: 1 }}><label>Horário</label><input type="time" value={horario} onChange={(e) => setHorario(e.target.value)} /></div></div>
+      <label>Local</label><input value={local} onChange={(e) => setLocal(e.target.value)} />
+      <label>Observações</label><input value={obs} onChange={(e) => setObs(e.target.value)} />
+      <p><strong>Prévia do convite:</strong> Olá! A ACMK convoca {alunoDe(alunoId)?.nome || 'o aluno'} para o exame de faixa {faixaDeKyu(kyu)} ({kyu}) no dia {data} às {horario}, no {local}. Por favor, confirme a presença.</p>
+      <button className="btn" onClick={() => {
+        if (!alunoId) return alert('Escolha um aluno.')
+        update((d) => { d.convocacoes.push({ id: uid(), alunoId, kyu, faixa: faixaDeKyu(kyu), data, horario, local, observacoes: obs, conviteEnviado: false, statusConfirmacao: 'aguardando', infoConfirmacao: '' }); return d })
+      }}>+ Convocar aluno</button>
+
+      {db.convocacoes.map((c) => { const a = alunoDe(c.alunoId); if (!a) return null
+        const msg = `Olá! Aqui é da ACMK - Associação Corpo e Mente de Karatê. Convocamos ${a.nome} para o exame de faixa ${c.faixa} (${c.kyu}) no dia ${c.data} às ${c.horario}, no ${c.local}. Por favor, confirme a presença.`
+        const tel = a.responsavel1.whatsapp || a.whatsapp
+        return (
+          <div key={c.id} className="card" style={{ background: '#fafafa' }}>
+            <strong>{a.nome}</strong> — {c.kyu} · Faixa {c.faixa} — {c.data} {c.horario} — {c.local}
+            <p>Status: <span className={`badge ${c.statusConfirmacao}`}>{c.statusConfirmacao === 'aguardando' ? 'Aguardando' : c.statusConfirmacao === 'confirmado' ? 'Confirmado' : 'Não vai'}</span> {c.conviteEnviado && `· Convite enviado em ${c.dataEnvioConvite}`}</p>
+            <div className="row">
+              <a className="btn small" target="_blank" rel="noreferrer" href={waLink(tel, msg)} onClick={() => update((d) => { const x = d.convocacoes.find((y) => y.id === c.id); if (x) { x.conviteEnviado = true; x.dataEnvioConvite = hojeISO() } return d })}>Enviar convite no WhatsApp</a>
+              <a className="btn small ghost" href={mailtoLink(a.responsavel1.email || a.email, `ACMK - Convocação exame de faixa - ${a.nome}`, msg)}>Enviar por e-mail</a>
+            </div>
+            <h3>Confirmação de presença no exame</h3>
+            <label>Status</label>
+            <select value={c.statusConfirmacao} onChange={(e) => update((d) => { const x = d.convocacoes.find((y) => y.id === c.id); if (x) x.statusConfirmacao = e.target.value as Convocacao['statusConfirmacao']; return d })}>
+              <option value="aguardando">Aguardando</option><option value="confirmado">Confirmado</option><option value="nao_vai">Não vai</option>
+            </select>
+            <label>Informação da confirmação (quem confirmou e como)</label>
+            <input value={c.infoConfirmacao} onChange={(e) => update((d) => { const x = d.convocacoes.find((y) => y.id === c.id); if (x) x.infoConfirmacao = e.target.value; return d })} placeholder="Ex.: Mãe confirmou pelo WhatsApp" />
+            <button className="btn small dark" onClick={() => update((d) => { const x = d.convocacoes.find((y) => y.id === c.id); if (x) x.dataConfirmacao = hojeISO(); return d })}>Salvar confirmação</button>
+            {c.dataConfirmacao && <p>Confirmação registrada em {c.dataConfirmacao}.</p>}
+            <button className="btn small ghost" onClick={() => update((d) => { d.convocacoes = d.convocacoes.filter((y) => y.id !== c.id); return d })}>Excluir convocação</button>
+          </div>
+        ) })}
+      {!db.convocacoes.length && <p>Nenhuma convocação ainda.</p>}
+    </div>
+  )
+}

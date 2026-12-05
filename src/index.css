@@ -1,0 +1,42 @@
+:root{--red:#e10600;--red-light:#ff6b6b;--black:#111;--dark:#1a1a1a;--white:#fff;--gray:#f4f4f4;--muted:#666}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,Arial,sans-serif;background:#f4f4f4;color:#111}
+a{color:var(--red)}
+button{cursor:pointer}
+input,select,textarea{width:100%;padding:9px 10px;border:1px solid #ccc;border-radius:8px;font-size:14px;background:#fff}
+label{color:var(--red);font-weight:700;font-size:13px;display:block;margin:12px 0 4px}
+h1,h2,h3{color:var(--red)}
+.hero{background:linear-gradient(135deg,#000,#3a0000 55%,#e10600);color:#fff;padding:28px 20px;border-radius:0 0 18px 18px}
+.hero h1{color:#fff;margin:0;font-size:32px}
+.hero h1 span{color:var(--red-light)}
+.hero p{color:#f0f0f0}
+.topbar{background:#000;color:#fff;padding:10px 20px;display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+.topbar strong{color:#fff}.topbar strong span{color:var(--red-light)}
+.nav{display:flex;gap:8px;flex-wrap:wrap;padding:12px 20px;background:#fff;border-bottom:2px solid var(--red);position:sticky;top:0;z-index:5}
+.nav button{border:1px solid #ddd;background:#fff;padding:8px 14px;border-radius:999px;font-weight:700}
+.nav button.active{background:var(--red);color:#fff;border-color:var(--red)}
+.container{max-width:1100px;margin:0 auto;padding:20px}
+.card{background:#fff;border-radius:12px;padding:16px;margin-bottom:14px;box-shadow:0 1px 4px rgba(0,0,0,.08)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px}
+.stat{background:#111;color:#fff;border-radius:12px;padding:16px}
+.stat b{font-size:30px;display:block;color:#fff}
+.stat span{color:var(--red-light);font-weight:700;font-size:13px;text-transform:uppercase}
+.btn{background:var(--red);color:#fff;border:0;padding:10px 16px;border-radius:8px;font-weight:700}
+.btn.ghost{background:#fff;color:var(--red);border:2px solid var(--red)}
+.btn.dark{background:#111;color:#fff}
+.btn.small{padding:6px 10px;font-size:13px}
+.btn.green{background:#1a7a2e}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.badge{display:inline-block;padding:3px 9px;border-radius:999px;font-size:12px;font-weight:700;background:#eee}
+.badge.pago{background:#d9f2dd}.badge.pendente{background:#ffe9a8}.badge.atrasado{background:#ffd0d0}
+.badge.confirmado{background:#d9f2dd}.badge.aguardando{background:#ffe9a8}.badge.nao_vai{background:#ffd0d0}
+.progress{height:10px;background:#eee;border-radius:999px;overflow:hidden}
+.progress i{display:block;height:100%;background:var(--red)}
+table{width:100%;border-collapse:collapse;font-size:14px}
+td,th{padding:8px;border-bottom:1px solid #eee;text-align:left}
+.avatar{width:72px;height:72px;object-fit:cover;border-radius:50%;border:3px solid var(--red);background:#ddd}
+.banner{background:#fff3cd;border:1px solid #e6c200;padding:10px 14px;border-radius:8px;margin-bottom:14px}
+.modal{position:fixed;inset:0;background:rgba(0,0,0,.7);display:flex;align-items:center;justify-content:center;z-index:20;padding:16px}
+.modal>div{background:#fff;border-radius:12px;padding:16px;max-width:520px;width:100%;max-height:90vh;overflow:auto}
+video{width:100%;border-radius:10px;background:#000}
+@media(max-width:640px){.hero h1{font-size:26px}.container{padding:12px}}
