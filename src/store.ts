@@ -26,17 +26,49 @@ export const emptyDB: DB = {
 }
 
 /**
- * Migração do kyu marrom: a ACMK tem apenas um Kyu de faixa marrom (3º Kyu).
- * Registros antigos com 2º ou 1º Kyu (também marrom) passam a 3º Kyu Marrom.
+ * Migração da numeração dos kyus (nova ordem confirmada):
+ * 8º Branca, 7º Branca ponta amarela, 6º Amarela, 5º Vermelha, 4º Laranja,
+ * 3º Verde, 2º Roxa, 1º Marrom (único Kyu de faixa marrom), Dan Preta.
+ * A renumeração é guiada pela FAIXA, não só pelo kyu: os valores antigos e
+ * novos se sobrepõem (ex.: '8º Kyu' era Amarela e agora é Branca), então
+ * mapear só pelo kyu deslocaria os registros a cada carga. Com a faixa como
+ * referência, rodar a migração de novo não muda nada (idempotente).
+ * Registros antigos: 10º→8º, 9º→7º, 8º→6º, 7º→5º, 6º→4º, 5º→3º, 4º→2º,
+ * 3º/2º Marrom→1º Marrom; '1º Kyu' Marrom e 'Dan' já estão certos.
  */
+export const normalizarKyu = (kyu: string, faixa?: string): string => {
+  switch (`${kyu}|${faixa ?? ''}`) {
+    case '10º Kyu|Branca':
+      return '8º Kyu'
+    case '9º Kyu|Branca ponta amarela':
+      return '7º Kyu'
+    case '8º Kyu|Amarela':
+      return '6º Kyu'
+    case '7º Kyu|Vermelha':
+      return '5º Kyu'
+    case '6º Kyu|Laranja':
+      return '4º Kyu'
+    case '5º Kyu|Verde':
+      return '3º Kyu'
+    case '4º Kyu|Roxa':
+      return '2º Kyu'
+    case '3º Kyu|Marrom':
+    case '2º Kyu|Marrom':
+      return '1º Kyu'
+    default:
+      return kyu
+  }
+}
+
+/** Compatibilidade: antiga migração só do marrom (3º/2º→1º). */
 export const normalizarKyuMarrom = (kyu: string): string =>
-  kyu === '2º Kyu' || kyu === '1º Kyu' ? '3º Kyu' : kyu
+  normalizarKyu(kyu, 'Marrom')
 
 const normalizarGraduacoes = (gs: unknown) =>
   Array.isArray(gs)
     ? gs.map((g: { kyu?: string; faixa?: string }) => ({
         ...g,
-        kyu: g.kyu ? normalizarKyuMarrom(g.kyu) : g.kyu,
+        kyu: g.kyu ? normalizarKyu(g.kyu, g.faixa) : g.kyu,
       }))
     : gs
 
@@ -46,24 +78,24 @@ export function loadLocal(): DB {
     if (!raw) return emptyDB
     const parsed = JSON.parse(raw) as DB
     const db: DB = { ...emptyDB, ...parsed }
-    // Migra dados locais antigos (2º/1º Kyu Marrom -> 3º Kyu Marrom).
+    // Migra dados locais da numeração antiga para a nova (guiada pela faixa).
     db.alunos = (db.alunos ?? []).map((a) => ({
       ...a,
-      kyuAtual: normalizarKyuMarrom(a.kyuAtual),
+      kyuAtual: normalizarKyu(a.kyuAtual, a.faixaAtual),
       graduacoes: normalizarGraduacoes(a.graduacoes) as typeof a.graduacoes,
     }))
     db.professores = (db.professores ?? []).map((p) => ({
       ...p,
-      kyuAtual: normalizarKyuMarrom(p.kyuAtual),
+      kyuAtual: normalizarKyu(p.kyuAtual, p.faixaAtual),
       graduacoes: normalizarGraduacoes(p.graduacoes) as typeof p.graduacoes,
     }))
     db.exames = (db.exames ?? []).map((e) => ({
       ...e,
-      kyu: normalizarKyuMarrom(e.kyu),
+      kyu: normalizarKyu(e.kyu, e.faixa),
     }))
     db.convocacoes = (db.convocacoes ?? []).map((c) => ({
       ...c,
-      kyu: normalizarKyuMarrom(c.kyu),
+      kyu: normalizarKyu(c.kyu, c.faixa),
     }))
     return db
   } catch {

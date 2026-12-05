@@ -2,9 +2,9 @@
 -- Rode este SQL no Supabase: Dashboard > SQL Editor > New query > colar > Run.
 -- Ordem das faixas ACMK (sem faixa azul): Branca, Branca ponta amarela, Amarela,
 -- Vermelha, Laranja, Verde, Roxa, Marrom, Preta.
--- 10º Kyu Branca | 9º Branca ponta amarela | 8º Amarela | 7º Vermelha |
--- 6º Laranja | 5º Verde | 4º Roxa | 3º Marrom | Dan Preta
--- Apenas um Kyu de faixa marrom: o 3º Kyu. Depois dele vem direto o Dan.
+-- 8º Kyu Branca | 7º Branca ponta amarela | 6º Amarela | 5º Vermelha |
+-- 4º Laranja | 3º Verde | 2º Roxa | 1º Marrom | Dan Preta
+-- Apenas um Kyu de faixa marrom: o 1º Kyu. Depois dele vem direto o Dan.
 
 create extension if not exists "pgcrypto";
 
@@ -37,7 +37,7 @@ create table if not exists public.alunos (
   cpf_imagem_data_url text,
   rg_imagem_data_url text,
   turma_id uuid references public.turmas(id) on delete set null,
-  kyu_atual text not null default '10º Kyu',
+  kyu_atual text not null default '8º Kyu',
   faixa_atual text not null default 'Branca',
   data_graduacao_atual date,
   graduacoes jsonb not null default '[]'::jsonb,
@@ -54,7 +54,7 @@ create table if not exists public.professores (
   telefone text default '',
   whatsapp text default '',
   email text default '',
-  kyu_atual text not null default '10º Kyu',
+  kyu_atual text not null default '8º Kyu',
   faixa_atual text not null default 'Branca',
   data_graduacao_atual date,
   graduacoes jsonb not null default '[]'::jsonb,
@@ -175,26 +175,114 @@ create policy "admins_all" on public.parcelas_exame for all to authenticated usi
 drop policy if exists "admins_all" on public.convocacoes;
 create policy "admins_all" on public.convocacoes for all to authenticated using (true) with check (true);
 
--- ============ MIGRAÇÃO — KYU MARROM ÚNICO (3º Kyu) ============
--- A ACMK tem apenas um Kyu de faixa marrom: o 3º Kyu. Registros antigos
--- com 2º ou 1º Kyu (também marrom) passam a 3º Kyu Marrom. Pode rodar
--- de novo sem efeito: depois da primeira execução não resta 2º/1º Kyu.
-update public.alunos set kyu_atual = '3º Kyu' where kyu_atual in ('2º Kyu', '1º Kyu');
-update public.professores set kyu_atual = '3º Kyu' where kyu_atual in ('2º Kyu', '1º Kyu');
-update public.graduacoes set kyu = '3º Kyu' where kyu in ('2º Kyu', '1º Kyu');
-update public.exames_faixa set kyu = '3º Kyu' where kyu in ('2º Kyu', '1º Kyu');
-update public.convocacoes set kyu = '3º Kyu' where kyu in ('2º Kyu', '1º Kyu');
+-- ============ MIGRAÇÃO — NOVA NUMERAÇÃO DOS KYUS ============
+-- Nova ordem (confirmada): 8º Branca, 7º Branca ponta amarela, 6º Amarela,
+-- 5º Vermelha, 4º Laranja, 3º Verde, 2º Roxa, 1º Marrom (único Kyu marrom),
+-- Dan Preta. Renumeração antiga → nova, por faixa:
+-- 10º→8º, 9º→7º, 8º→6º, 7º→5º, 6º→4º, 5º→3º, 4º→2º, 3º/2º Marrom→1º Marrom.
+-- ATENÇÃO: a migração é guiada pela FAIXA de cada registro, não só pelo kyu.
+-- Os valores antigos e novos se sobrepõem (ex.: '8º Kyu' era Amarela e agora
+-- é Branca); mapear só pelo kyu deslocaria tudo de novo a cada execução.
+-- Com a faixa como referência, pode rodar de novo sem efeito (idempotente):
+-- depois da primeira execução nenhum registro casa mais com os pares antigos.
+update public.alunos set kyu_atual = case
+  when kyu_atual = '10º Kyu' and faixa_atual = 'Branca' then '8º Kyu'
+  when kyu_atual = '9º Kyu' and faixa_atual = 'Branca ponta amarela' then '7º Kyu'
+  when kyu_atual = '8º Kyu' and faixa_atual = 'Amarela' then '6º Kyu'
+  when kyu_atual = '7º Kyu' and faixa_atual = 'Vermelha' then '5º Kyu'
+  when kyu_atual = '6º Kyu' and faixa_atual = 'Laranja' then '4º Kyu'
+  when kyu_atual = '5º Kyu' and faixa_atual = 'Verde' then '3º Kyu'
+  when kyu_atual = '4º Kyu' and faixa_atual = 'Roxa' then '2º Kyu'
+  when kyu_atual in ('3º Kyu', '2º Kyu') and faixa_atual = 'Marrom' then '1º Kyu'
+  else kyu_atual end
+where (kyu_atual, faixa_atual) in (
+  ('10º Kyu', 'Branca'), ('9º Kyu', 'Branca ponta amarela'), ('8º Kyu', 'Amarela'),
+  ('7º Kyu', 'Vermelha'), ('6º Kyu', 'Laranja'), ('5º Kyu', 'Verde'),
+  ('4º Kyu', 'Roxa'), ('3º Kyu', 'Marrom'), ('2º Kyu', 'Marrom'));
+update public.professores set kyu_atual = case
+  when kyu_atual = '10º Kyu' and faixa_atual = 'Branca' then '8º Kyu'
+  when kyu_atual = '9º Kyu' and faixa_atual = 'Branca ponta amarela' then '7º Kyu'
+  when kyu_atual = '8º Kyu' and faixa_atual = 'Amarela' then '6º Kyu'
+  when kyu_atual = '7º Kyu' and faixa_atual = 'Vermelha' then '5º Kyu'
+  when kyu_atual = '6º Kyu' and faixa_atual = 'Laranja' then '4º Kyu'
+  when kyu_atual = '5º Kyu' and faixa_atual = 'Verde' then '3º Kyu'
+  when kyu_atual = '4º Kyu' and faixa_atual = 'Roxa' then '2º Kyu'
+  when kyu_atual in ('3º Kyu', '2º Kyu') and faixa_atual = 'Marrom' then '1º Kyu'
+  else kyu_atual end
+where (kyu_atual, faixa_atual) in (
+  ('10º Kyu', 'Branca'), ('9º Kyu', 'Branca ponta amarela'), ('8º Kyu', 'Amarela'),
+  ('7º Kyu', 'Vermelha'), ('6º Kyu', 'Laranja'), ('5º Kyu', 'Verde'),
+  ('4º Kyu', 'Roxa'), ('3º Kyu', 'Marrom'), ('2º Kyu', 'Marrom'));
+update public.graduacoes set kyu = case
+  when kyu = '10º Kyu' and faixa = 'Branca' then '8º Kyu'
+  when kyu = '9º Kyu' and faixa = 'Branca ponta amarela' then '7º Kyu'
+  when kyu = '8º Kyu' and faixa = 'Amarela' then '6º Kyu'
+  when kyu = '7º Kyu' and faixa = 'Vermelha' then '5º Kyu'
+  when kyu = '6º Kyu' and faixa = 'Laranja' then '4º Kyu'
+  when kyu = '5º Kyu' and faixa = 'Verde' then '3º Kyu'
+  when kyu = '4º Kyu' and faixa = 'Roxa' then '2º Kyu'
+  when kyu in ('3º Kyu', '2º Kyu') and faixa = 'Marrom' then '1º Kyu'
+  else kyu end
+where (kyu, faixa) in (
+  ('10º Kyu', 'Branca'), ('9º Kyu', 'Branca ponta amarela'), ('8º Kyu', 'Amarela'),
+  ('7º Kyu', 'Vermelha'), ('6º Kyu', 'Laranja'), ('5º Kyu', 'Verde'),
+  ('4º Kyu', 'Roxa'), ('3º Kyu', 'Marrom'), ('2º Kyu', 'Marrom'));
+update public.exames_faixa set kyu = case
+  when kyu = '10º Kyu' and faixa = 'Branca' then '8º Kyu'
+  when kyu = '9º Kyu' and faixa = 'Branca ponta amarela' then '7º Kyu'
+  when kyu = '8º Kyu' and faixa = 'Amarela' then '6º Kyu'
+  when kyu = '7º Kyu' and faixa = 'Vermelha' then '5º Kyu'
+  when kyu = '6º Kyu' and faixa = 'Laranja' then '4º Kyu'
+  when kyu = '5º Kyu' and faixa = 'Verde' then '3º Kyu'
+  when kyu = '4º Kyu' and faixa = 'Roxa' then '2º Kyu'
+  when kyu in ('3º Kyu', '2º Kyu') and faixa = 'Marrom' then '1º Kyu'
+  else kyu end
+where (kyu, faixa) in (
+  ('10º Kyu', 'Branca'), ('9º Kyu', 'Branca ponta amarela'), ('8º Kyu', 'Amarela'),
+  ('7º Kyu', 'Vermelha'), ('6º Kyu', 'Laranja'), ('5º Kyu', 'Verde'),
+  ('4º Kyu', 'Roxa'), ('3º Kyu', 'Marrom'), ('2º Kyu', 'Marrom'));
+update public.convocacoes set kyu = case
+  when kyu = '10º Kyu' and faixa = 'Branca' then '8º Kyu'
+  when kyu = '9º Kyu' and faixa = 'Branca ponta amarela' then '7º Kyu'
+  when kyu = '8º Kyu' and faixa = 'Amarela' then '6º Kyu'
+  when kyu = '7º Kyu' and faixa = 'Vermelha' then '5º Kyu'
+  when kyu = '6º Kyu' and faixa = 'Laranja' then '4º Kyu'
+  when kyu = '5º Kyu' and faixa = 'Verde' then '3º Kyu'
+  when kyu = '4º Kyu' and faixa = 'Roxa' then '2º Kyu'
+  when kyu in ('3º Kyu', '2º Kyu') and faixa = 'Marrom' then '1º Kyu'
+  else kyu end
+where (kyu, faixa) in (
+  ('10º Kyu', 'Branca'), ('9º Kyu', 'Branca ponta amarela'), ('8º Kyu', 'Amarela'),
+  ('7º Kyu', 'Vermelha'), ('6º Kyu', 'Laranja'), ('5º Kyu', 'Verde'),
+  ('4º Kyu', 'Roxa'), ('3º Kyu', 'Marrom'), ('2º Kyu', 'Marrom'));
 -- Históricos guardados em jsonb (coluna graduacoes de alunos/professores):
+-- o mesmo remapeamento por (kyu, faixa) dentro de cada elemento.
 update public.alunos set graduacoes = (
-  select coalesce(jsonb_agg(case when (elem->>'kyu') in ('2º Kyu', '1º Kyu')
-    then jsonb_set(elem, '{kyu}', '"3º Kyu"') else elem end), '[]'::jsonb)
+  select coalesce(jsonb_agg(jsonb_set(elem, '{kyu}', to_jsonb(case
+    when (elem->>'kyu') = '10º Kyu' and (elem->>'faixa') = 'Branca' then '8º Kyu'
+    when (elem->>'kyu') = '9º Kyu' and (elem->>'faixa') = 'Branca ponta amarela' then '7º Kyu'
+    when (elem->>'kyu') = '8º Kyu' and (elem->>'faixa') = 'Amarela' then '6º Kyu'
+    when (elem->>'kyu') = '7º Kyu' and (elem->>'faixa') = 'Vermelha' then '5º Kyu'
+    when (elem->>'kyu') = '6º Kyu' and (elem->>'faixa') = 'Laranja' then '4º Kyu'
+    when (elem->>'kyu') = '5º Kyu' and (elem->>'faixa') = 'Verde' then '3º Kyu'
+    when (elem->>'kyu') = '4º Kyu' and (elem->>'faixa') = 'Roxa' then '2º Kyu'
+    when (elem->>'kyu') in ('3º Kyu', '2º Kyu') and (elem->>'faixa') = 'Marrom' then '1º Kyu'
+    else (elem->>'kyu') end))), '[]'::jsonb)
   from jsonb_array_elements(graduacoes) as elem
-) where graduacoes::text like '%2º Kyu%' or graduacoes::text like '%1º Kyu%';
+) where graduacoes::text like '%º Kyu%';
 update public.professores set graduacoes = (
-  select coalesce(jsonb_agg(case when (elem->>'kyu') in ('2º Kyu', '1º Kyu')
-    then jsonb_set(elem, '{kyu}', '"3º Kyu"') else elem end), '[]'::jsonb)
+  select coalesce(jsonb_agg(jsonb_set(elem, '{kyu}', to_jsonb(case
+    when (elem->>'kyu') = '10º Kyu' and (elem->>'faixa') = 'Branca' then '8º Kyu'
+    when (elem->>'kyu') = '9º Kyu' and (elem->>'faixa') = 'Branca ponta amarela' then '7º Kyu'
+    when (elem->>'kyu') = '8º Kyu' and (elem->>'faixa') = 'Amarela' then '6º Kyu'
+    when (elem->>'kyu') = '7º Kyu' and (elem->>'faixa') = 'Vermelha' then '5º Kyu'
+    when (elem->>'kyu') = '6º Kyu' and (elem->>'faixa') = 'Laranja' then '4º Kyu'
+    when (elem->>'kyu') = '5º Kyu' and (elem->>'faixa') = 'Verde' then '3º Kyu'
+    when (elem->>'kyu') = '4º Kyu' and (elem->>'faixa') = 'Roxa' then '2º Kyu'
+    when (elem->>'kyu') in ('3º Kyu', '2º Kyu') and (elem->>'faixa') = 'Marrom' then '1º Kyu'
+    else (elem->>'kyu') end))), '[]'::jsonb)
   from jsonb_array_elements(graduacoes) as elem
-) where graduacoes::text like '%2º Kyu%' or graduacoes::text like '%1º Kyu%';
+) where graduacoes::text like '%º Kyu%';
 
 -- ============ AUTH — 3 ADMINISTRADORES ============
 -- O Supabase Auth NÃO é criado por SQL. Faça no painel:

@@ -15,16 +15,18 @@ export interface KyuFaixa {
 }
 
 /** Ordem oficial ACMK. Não há faixa azul: ela foi substituída pela verde.
- *  Apenas um Kyu de faixa marrom: o 3º Kyu. Depois dele vem direto o Dan. */
+ *  Apenas um Kyu de faixa marrom: o 1º Kyu. Depois dele vem direto o Dan.
+ *  Numeração nova (confirmada): 8º Branca, 7º Branca ponta amarela,
+ *  6º Amarela, 5º Vermelha, 4º Laranja, 3º Verde, 2º Roxa, 1º Marrom, Dan Preta. */
 export const ORDEM_FAIXAS: KyuFaixa[] = [
-  { kyu: '10º Kyu', faixa: 'Branca' },
-  { kyu: '9º Kyu', faixa: 'Branca ponta amarela' },
-  { kyu: '8º Kyu', faixa: 'Amarela' },
-  { kyu: '7º Kyu', faixa: 'Vermelha' },
-  { kyu: '6º Kyu', faixa: 'Laranja' },
-  { kyu: '5º Kyu', faixa: 'Verde' },
-  { kyu: '4º Kyu', faixa: 'Roxa' },
-  { kyu: '3º Kyu', faixa: 'Marrom' },
+  { kyu: '8º Kyu', faixa: 'Branca' },
+  { kyu: '7º Kyu', faixa: 'Branca ponta amarela' },
+  { kyu: '6º Kyu', faixa: 'Amarela' },
+  { kyu: '5º Kyu', faixa: 'Vermelha' },
+  { kyu: '4º Kyu', faixa: 'Laranja' },
+  { kyu: '3º Kyu', faixa: 'Verde' },
+  { kyu: '2º Kyu', faixa: 'Roxa' },
+  { kyu: '1º Kyu', faixa: 'Marrom' },
   { kyu: 'Dan', faixa: 'Preta' },
 ]
 

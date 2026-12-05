@@ -38,13 +38,13 @@ const emptyAluno = (): Aluno => ({
   id: uid(), nome: '', dataNascimento: '', telefone: '', whatsapp: '', email: '',
   endereco: '', cidade: '', cep: '', cpfNumero: '', rgNumero: '',
   responsavel1: emptyResp(), responsavel2: emptyResp(), turmaId: '',
-  kyuAtual: '10º Kyu', faixaAtual: 'Branca', dataGraduacaoAtual: hojeISO(),
+  kyuAtual: '8º Kyu', faixaAtual: 'Branca', dataGraduacaoAtual: hojeISO(),
   graduacoes: [], mensalidadeValor: 150, ativo: true, criadoEm: hojeISO(),
 })
 
 const emptyProfessor = (): Professor => ({
   id: uid(), nome: '', telefone: '', whatsapp: '', email: '',
-  kyuAtual: '10º Kyu', faixaAtual: 'Branca', dataGraduacaoAtual: hojeISO(),
+  kyuAtual: '8º Kyu', faixaAtual: 'Branca', dataGraduacaoAtual: hojeISO(),
   graduacoes: [], papel: 'Professor', ativo: true, criadoEm: hojeISO(),
 })
 
@@ -531,7 +531,7 @@ function PresencaTab({ db, update }: { db: DB; update: (fn: (d: DB) => DB) => vo
 function PagamentosTab({ db, update }: { db: DB; update: (fn: (d: DB) => DB) => void }) {
   const [competencia, setCompetencia] = useState(new Date().toISOString().slice(0, 7))
   const [exAluno, setExAluno] = useState(db.alunos[0]?.id ?? '')
-  const [exKyu, setExKyu] = useState('8º Kyu')
+  const [exKyu, setExKyu] = useState('6º Kyu')
   const [exValor, setExValor] = useState(200)
   const [exParcelas, setExParcelas] = useState(3)
   const [exPrimeiro, setExPrimeiro] = useState(hojeISO())
@@ -612,7 +612,7 @@ function PagamentosTab({ db, update }: { db: DB; update: (fn: (d: DB) => DB) => 
 
 function ConvocacoesTab({ db, update }: { db: DB; update: (fn: (d: DB) => DB) => void }) {
   const [alunoId, setAlunoId] = useState(db.alunos[0]?.id ?? '')
-  const [kyu, setKyu] = useState('8º Kyu')
+  const [kyu, setKyu] = useState('6º Kyu')
   const [data, setData] = useState(hojeISO())
   const [horario, setHorario] = useState('09:00')
   const [local, setLocal] = useState('Dojo ACMK')
