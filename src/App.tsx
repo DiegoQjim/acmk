@@ -178,7 +178,9 @@ export default function App() {
 
   const buscaNorm = busca.toLowerCase()
   const buscaDigitos = somenteDigitos(busca)
-  const alunosFiltrados = alunosAtivos.filter((a) =>
+  // A busca (início e aba Alunos) encontra TODOS os alunos, inclusive os
+  // inativos — inativar um aluno não o esconde da lista, só marca "Inativo".
+  const alunosFiltrados = db.alunos.filter((a) =>
     !buscaNorm ||
     a.nome.toLowerCase().includes(buscaNorm) ||
     a.responsavel1.nome.toLowerCase().includes(buscaNorm) ||
@@ -250,7 +252,7 @@ export default function App() {
               {alunosFiltrados.length === 0 && <div className="busca-vazio">Nenhum aluno encontrado para “{busca.trim()}”.</div>}
               {alunosFiltrados.slice(0, 8).map((a) => (
                 <button key={a.id} type="button" className="busca-item" onMouseDown={(e) => { e.preventDefault(); setAbrirAlunoId(a.id); setTab('alunos'); setMostrarBusca(false); window.scrollTo({ top: 0 }) }}>
-                  <strong>{a.nome}</strong>
+                  <strong>{a.nome} {!a.ativo && <span className="badge inativo">Inativo</span>}</strong>
                   <span>{a.kyuAtual} · Faixa {a.faixaAtual}{db.turmas.find((t) => t.id === a.turmaId) ? ` · ${db.turmas.find((t) => t.id === a.turmaId)!.nome}` : ''}{a.whatsapp ? ` · ${a.whatsapp}` : ''}</span>
                 </button>
               ))}
@@ -472,6 +474,13 @@ function AlunosTab({ db, update, filtrados, abrirAlunoId, onAbrirAluno }: { db: 
   const [showCamera, setShowCamera] = useState(false)
   const [cameraDoc, setCameraDoc] = useState<'foto' | 'cpf' | 'rg' | null>(null)
   const [novaGradData, setNovaGradData] = useState(hojeISO())
+  // Alunos inativos NÃO somem da lista: ficam visíveis com o selo "Inativo".
+  // O filtro padrão é "Todos"; "Ativos"/"Inativos" só restringem a exibição.
+  const [filtroStatus, setFiltroStatus] = useState<'todos' | 'ativos' | 'inativos'>('todos')
+  const totalAtivos = db.alunos.filter((a) => a.ativo).length
+  const totalInativos = db.alunos.length - totalAtivos
+  const lista = filtrados.filter((a) => filtroStatus === 'todos' || (filtroStatus === 'ativos' ? a.ativo : !a.ativo))
+  const alternarAtivo = (a: Aluno) => update((d) => { const x = d.alunos.find((y) => y.id === a.id); if (x) x.ativo = !x.ativo; return d })
   const set = (patch: Partial<Aluno>) => setForm((f) => (f ? { ...f, ...patch } : f))
   const salvar = () => {
     if (!form || !form.nome.trim()) return alert('Informe o nome do aluno.')
@@ -488,32 +497,46 @@ function AlunosTab({ db, update, filtrados, abrirAlunoId, onAbrirAluno }: { db: 
     <div>
       <AniversariantesCard db={db} />
       <div className="card"><div className="row" style={{ justifyContent: 'space-between' }}>
-        <h2>Alunos ({filtrados.length})</h2>
+        <h2>Alunos ({lista.length})</h2>
         <button className="btn" onClick={() => { setDetalhe(null); setForm(emptyAluno()) }}>+ Adicionar aluno</button>
       </div>
+      <div className="row" style={{ marginBottom: 12 }}>
+        <label style={{ margin: 0 }}>Mostrar</label>
+        <select value={filtroStatus} onChange={(e) => setFiltroStatus(e.target.value as typeof filtroStatus)} style={{ maxWidth: 260 }}>
+          <option value="todos">Todos ({db.alunos.length})</option>
+          <option value="ativos">Ativos ({totalAtivos})</option>
+          <option value="inativos">Inativos ({totalInativos})</option>
+        </select>
+        <span style={{ fontSize: 13 }}>{totalInativos > 0 && `${totalInativos} ${totalInativos === 1 ? 'aluno inativo' : 'alunos inativos'} na lista.`} Alunos inativos não entram em presença, mensalidades, convocações ou aniversariantes, mas continuam aqui para reativar quando quiser.</span>
+      </div>
       <table><thead><tr><th>Aluno</th><th>Faixa</th><th>Turma</th><th>WhatsApp</th><th></th></tr></thead>
-      <tbody>{filtrados.map((a) => (
-        <tr key={a.id}>
-          <td>{a.fotoDataUrl && <img className="avatar" style={{ width: 36, height: 36, verticalAlign: 'middle', marginRight: 8 }} src={a.fotoDataUrl} alt="" />} {a.nome}</td>
+      <tbody>{lista.map((a) => (
+        <tr key={a.id} className={!a.ativo ? 'linha-inativa' : undefined}>
+          <td>{a.fotoDataUrl && <img className="avatar" style={{ width: 36, height: 36, verticalAlign: 'middle', marginRight: 8 }} src={a.fotoDataUrl} alt="" />} {a.nome} {!a.ativo && <span className="badge inativo">Inativo</span>}</td>
           <td>{a.kyuAtual} · {a.faixaAtual}</td>
           <td>{db.turmas.find((t) => t.id === a.turmaId)?.nome || '—'}</td>
           <td>{a.whatsapp}</td>
           <td><div className="row">
             <button className="btn small" onClick={() => setDetalhe(a)}>Ver</button>
             <button className="btn small dark" onClick={() => { setDetalhe(null); setForm(structuredClone(a)) }}>Editar</button>
+            <button className="btn small ghost" onClick={() => alternarAtivo(a)}>{a.ativo ? 'Inativar' : 'Reativar'}</button>
             <a className="btn small" style={{ textDecoration: 'none' }} target="_blank" rel="noreferrer" href={waLink(contato(a), `Olá! Aqui é da ACMK - Associação Corpo e Mente de Karatê, sobre ${a.nome}.`)}>WhatsApp</a>
             <a className="btn small ghost" style={{ textDecoration: 'none' }} href={mailtoLink(emailContato(a), `ACMK - ${a.nome}`, `Olá! Aqui é da ACMK - Associação Corpo e Mente de Karatê, sobre ${a.nome}.`)}>E-mail</a>
           </div></td>
         </tr>
       ))}</tbody></table>
-      {!filtrados.length && <p>Nenhum aluno encontrado. Use a busca no topo ou cadastre o primeiro aluno.</p>}
+      {!lista.length && <p>{filtroStatus === 'inativos' ? 'Nenhum aluno inativo.' : 'Nenhum aluno encontrado. Use a busca no topo ou cadastre o primeiro aluno.'}</p>}
       </div>
 
       {detalhe && (
         <div className="card"><h2>Ficha do aluno</h2>
           <div className="row">{detalhe.fotoDataUrl && <img className="avatar" src={detalhe.fotoDataUrl} alt={`Foto de ${detalhe.nome}`} />}
-          <div><strong>{detalhe.nome}</strong><br />{detalhe.kyuAtual} · Faixa {detalhe.faixaAtual} · desde {detalhe.dataGraduacaoAtual}<br />
+          <div><strong>{detalhe.nome}</strong> {!detalhe.ativo && <span className="badge inativo">Inativo</span>}<br />{detalhe.kyuAtual} · Faixa {detalhe.faixaAtual} · desde {detalhe.dataGraduacaoAtual}<br />
           Turma: {db.turmas.find((t) => t.id === detalhe.turmaId)?.nome || '—'}</div></div>
+          {!detalhe.ativo && <p><span className="badge inativo">Aluno inativo</span> Este aluno está inativo: não entra em presença, mensalidades, convocações ou aniversariantes, mas o cadastro e o histórico ficam guardados e ele pode ser reativado quando quiser.</p>}
+          <div className="row" style={{ marginBottom: 12 }}>
+            <button className="btn small" onClick={() => { alternarAtivo(detalhe); setDetalhe({ ...detalhe, ativo: !detalhe.ativo }) }}>{detalhe.ativo ? 'Inativar aluno' : 'Reativar aluno'}</button>
+          </div>
           <h3>Falar com aluno e responsáveis</h3>
           <div className="row">
             <a className="btn small" target="_blank" rel="noreferrer" href={waLink(detalhe.whatsapp, `Olá ${detalhe.nome}! Aqui é da ACMK.`)}>WhatsApp do aluno</a>
@@ -644,7 +667,7 @@ function PresencaTab({ db, update }: { db: DB; update: (fn: (d: DB) => DB) => vo
 
 function PagamentosTab({ db, update }: { db: DB; update: (fn: (d: DB) => DB) => void }) {
   const [competencia, setCompetencia] = useState(new Date().toISOString().slice(0, 7))
-  const [exAluno, setExAluno] = useState(db.alunos[0]?.id ?? '')
+  const [exAluno, setExAluno] = useState(db.alunos.find((a) => a.ativo)?.id ?? '')
   const [exKyu, setExKyu] = useState('6º Kyu')
   const [exValor, setExValor] = useState(200)
   const [exParcelas, setExParcelas] = useState(3)
@@ -689,7 +712,7 @@ function PagamentosTab({ db, update }: { db: DB; update: (fn: (d: DB) => DB) => 
 
       <div className="card"><h2>Exame de faixa</h2>
         <p>Resumo: {db.exames.length} exames lançados · a receber {formatarBRL(db.exames.flatMap((e) => e.parcelasDetalhe).filter((p) => p.status !== 'pago').reduce((s, p) => s + p.valor, 0))} · recebido {formatarBRL(db.exames.flatMap((e) => e.parcelasDetalhe).filter((p) => p.status === 'pago').reduce((s, p) => s + p.valor, 0))}</p>
-        <label>Aluno</label><select value={exAluno} onChange={(e) => setExAluno(e.target.value)}>{db.alunos.map((a) => <option key={a.id} value={a.id}>{a.nome}</option>)}</select>
+        <label>Aluno</label><select value={exAluno} onChange={(e) => setExAluno(e.target.value)}>{db.alunos.filter((a) => a.ativo).map((a) => <option key={a.id} value={a.id}>{a.nome}</option>)}</select>
         <label>Kyu do exame</label><select value={exKyu} onChange={(e) => setExKyu(e.target.value)}>{ORDEM_FAIXAS.map((k) => <option key={k.kyu} value={k.kyu}>{k.kyu} — Faixa {k.faixa}</option>)}</select>
         <label>Data do exame</label><input type="date" value={exData} onChange={(e) => setExData(e.target.value)} />
         <label>Valor total do exame (R$)</label><input type="number" value={exValor} onChange={(e) => setExValor(Number(e.target.value))} />
@@ -725,7 +748,7 @@ function PagamentosTab({ db, update }: { db: DB; update: (fn: (d: DB) => DB) => 
 }
 
 function ConvocacoesTab({ db, update }: { db: DB; update: (fn: (d: DB) => DB) => void }) {
-  const [alunoId, setAlunoId] = useState(db.alunos[0]?.id ?? '')
+  const [alunoId, setAlunoId] = useState(db.alunos.find((a) => a.ativo)?.id ?? '')
   const [kyu, setKyu] = useState('6º Kyu')
   const [data, setData] = useState(hojeISO())
   const [horario, setHorario] = useState('09:00')
@@ -737,7 +760,7 @@ function ConvocacoesTab({ db, update }: { db: DB; update: (fn: (d: DB) => DB) =>
   return (
     <div className="card"><h2>Convocações para exame de faixa</h2>
       <p><strong>{db.convocacoes.length}</strong> convocados · <strong>{db.convocacoes.filter((c) => c.statusConfirmacao === 'confirmado').length}</strong> confirmados · <strong>{db.convocacoes.filter((c) => c.statusConfirmacao === 'aguardando').length}</strong> aguardando</p>
-      <label>Aluno</label><select value={alunoId} onChange={(e) => setAlunoId(e.target.value)}>{db.alunos.map((a) => <option key={a.id} value={a.id}>{a.nome}</option>)}</select>
+      <label>Aluno</label><select value={alunoId} onChange={(e) => setAlunoId(e.target.value)}>{db.alunos.filter((a) => a.ativo).map((a) => <option key={a.id} value={a.id}>{a.nome}</option>)}</select>
       <label>Faixa / Kyu do exame</label><select value={kyu} onChange={(e) => setKyu(e.target.value)}>{ORDEM_FAIXAS.map((k) => <option key={k.kyu} value={k.kyu}>{k.kyu} — Faixa {k.faixa}</option>)}</select>
       <div className="row"><div style={{ flex: 1 }}><label>Data</label><input type="date" value={data} onChange={(e) => setData(e.target.value)} /></div>
       <div style={{ flex: 1 }}><label>Horário</label><input type="time" value={horario} onChange={(e) => setHorario(e.target.value)} /></div></div>

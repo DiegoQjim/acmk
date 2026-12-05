@@ -86,6 +86,8 @@ h3{font-size:16px;margin:20px 0 8px}
 .badge.pago,.badge.confirmado{background:rgba(47,191,90,.22);color:#7be495}
 .badge.pendente,.badge.aguardando{background:rgba(255,200,60,.2);color:#ffd76a}
 .badge.atrasado,.badge.nao_vai{background:rgba(255,80,70,.22);color:#ff9a90}
+.badge.inativo{background:rgba(255,255,255,.14);color:#ddd;border:1px solid #666}
+.linha-inativa{opacity:.65}
 .progress{height:10px;background:#333;border-radius:999px;overflow:hidden}
 .progress i{display:block;height:100%;background:linear-gradient(90deg,#f10a00,#ff6b6b)}
 table{width:100%;border-collapse:collapse;font-size:14px}
