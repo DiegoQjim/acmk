@@ -215,8 +215,6 @@ export default function App() {
                 return <div key={k.kyu} className="faixa-item"><strong>{k.kyu} — {k.faixa}</strong><div className="progress"><i style={{ width: `${alunosAtivos.length ? (n / alunosAtivos.length) * 100 : 0}%` }} /></div><span className="faixa-count">{n} {n === 1 ? 'aluno' : 'alunos'}</span></div>
               })}</div>
             </div>
-            <div className="card"><h2>Ordem das faixas</h2><p>{ORDEM_FAIXAS.map((k) => `${k.kyu} ${k.faixa}`).join(' · ')}</p>
-              <p style={{ fontSize: 13 }}>Não há faixa azul na ACMK — ela foi substituída pela faixa verde (5º Kyu).</p></div>
             <div className="card"><h2>Convocados para exame</h2>
               <p><strong>{convocados.length}</strong> convocados · <strong>{convocadosConfirmados}</strong> confirmados · <strong>{convocadosAguardando}</strong> aguardando</p>
               <button className="btn" onClick={() => setTab('convocacoes')}>Ver convocações</button>
