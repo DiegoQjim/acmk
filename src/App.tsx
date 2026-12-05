@@ -51,6 +51,19 @@ const emptyProfessor = (): Professor => ({
   graduacoes: [], papel: 'Professor', ativo: true, criadoEm: hojeISO(),
 })
 
+/* Cor de cada faixa, para o gráfico "Alunos por faixa" (visual do protótipo). */
+const FAIXA_CORES: Record<string, string> = {
+  Branca: '#f5f5f5',
+  'Branca ponta amarela': '#f2e394',
+  Amarela: '#ffd400',
+  Vermelha: '#e10600',
+  Laranja: '#ff7a00',
+  Verde: '#1fae4e',
+  Roxa: '#8b3fd9',
+  Marrom: '#7a4a21',
+  Preta: '#000000',
+}
+
 function CameraModal({ onCapture, onClose }: { onCapture: (d: string) => void; onClose: () => void }) {
   const videoRef = useRef<HTMLVideoElement>(null)
   const [error, setError] = useState('')
@@ -241,8 +254,8 @@ export default function App() {
           <div className="stat"><span>Turmas</span><b>{db.turmas.length}</b></div>
           <div className="stat"><span>Presentes hoje</span><b>{presentesHoje}</b></div>
           <div className="stat"><span>Mensalidades pendentes</span><b>{mensPendentes.length}</b></div>
-          <div className="stat"><span>Recebido no mês</span><b>{formatarBRL(recebidoMes)}</b></div>
-          <div className="stat"><span>A receber</span><b>{formatarBRL(aReceber)}</b></div>
+          <div className="stat stat-money"><span>Recebido no mês</span><b>{formatarBRL(recebidoMes)}</b></div>
+          <div className="stat stat-money"><span>A receber</span><b>{formatarBRL(aReceber)}</b></div>
           <div className="stat"><span>Convocados p/ exame</span><b>{convocados.length}</b><span className="stat-sub">{convocadosConfirmados} confirmados · {convocadosAguardando} aguardando</span></div>
         </div>
         </div>
@@ -265,16 +278,19 @@ export default function App() {
 
         {tab === 'inicio' && (
           <>
+            <div className="home-grid">
             <div className="card"><h2>Alunos por faixa</h2>
               <div className="grid faixa-grid">{ORDEM_FAIXAS.map((k) => {
                 const n = alunosAtivos.filter((a) => a.faixaAtual === k.faixa).length
-                return <div key={k.kyu} className="faixa-item"><strong>{k.kyu} — {k.faixa}</strong><div className="progress"><i style={{ width: `${alunosAtivos.length ? (n / alunosAtivos.length) * 100 : 0}%` }} /></div><span className="faixa-count">{n} {n === 1 ? 'aluno' : 'alunos'}</span></div>
+                return <div key={k.kyu} className="faixa-item"><strong><span className="faixa-dot" style={{ background: FAIXA_CORES[k.faixa] ?? '#888' }} />{k.kyu} — {k.faixa}</strong><div className="progress"><i style={{ width: `${alunosAtivos.length ? (n / alunosAtivos.length) * 100 : 0}%`, background: FAIXA_CORES[k.faixa] ?? '#e10600' }} /></div><span className="faixa-count">{n} {n === 1 ? 'aluno' : 'alunos'}</span></div>
               })}</div>
             </div>
             <div className="card"><h2>Convocados para exame</h2>
               <p><strong>{convocados.length}</strong> convocados · <strong>{convocadosConfirmados}</strong> confirmados · <strong>{convocadosAguardando}</strong> aguardando</p>
               <button className="btn" onClick={() => setTab('convocacoes')}>Ver convocações</button>
             </div>
+            </div>
+            <div style={{ height: 20 }} />
             <AniversariantesCard db={db} />
           </>
         )}
@@ -681,7 +697,7 @@ function PagamentosTab({ db, update }: { db: DB; update: (fn: (d: DB) => DB) => 
           update((d) => { d.exames.push(exame); return d })
         }}>+ Lançar exame</button>
         {db.exames.map((e) => { const a = alunoDe(e.alunoId); const pagas = e.parcelasDetalhe.filter((p) => p.status === 'pago').length
-          return (<div key={e.id} className="card" style={{ background: '#fafafa' }}>
+          return (<div key={e.id} className="card">
             <strong>{a?.nome}</strong> — Exame {e.kyu} · Faixa {e.faixa} — {e.dataExame} — total {formatarBRL(e.valorTotal)}
             <div className="progress"><i style={{ width: `${(pagas / e.parcelasDetalhe.length) * 100}%` }} /></div>
             <span>{pagas}/{e.parcelasDetalhe.length} parcelas pagas</span>
@@ -734,7 +750,7 @@ function ConvocacoesTab({ db, update }: { db: DB; update: (fn: (d: DB) => DB) =>
         const msg = `Olá! Aqui é da ACMK - Associação Corpo e Mente de Karatê. Convocamos ${a.nome} para o exame de faixa ${c.faixa} (${c.kyu}) no dia ${c.data} às ${c.horario}, no ${c.local}. Por favor, confirme a presença.`
         const tel = a.responsavel1.whatsapp || a.whatsapp
         return (
-          <div key={c.id} className="card" style={{ background: '#fafafa' }}>
+          <div key={c.id} className="card">
             <strong>{a.nome}</strong> — {c.kyu} · Faixa {c.faixa} — {c.data} {c.horario} — {c.local}
             {c.imagemDataUrl && <div className="row"><img src={c.imagemDataUrl} alt={`Imagem do convite de ${a.nome}`} style={{ maxWidth: '100%', maxHeight: 240, objectFit: 'contain', borderRadius: 8 }} /></div>}
             <p>Status: <span className={`badge ${c.statusConfirmacao}`}>{c.statusConfirmacao === 'aguardando' ? 'Aguardando' : c.statusConfirmacao === 'confirmado' ? 'Confirmado' : 'Não vai'}</span> {c.conviteEnviado && `· Convite enviado em ${c.dataEnvioConvite}`}</p>
