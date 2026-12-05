@@ -138,14 +138,22 @@ alter table public.exames_faixa enable row level security;
 alter table public.parcelas_exame enable row level security;
 alter table public.convocacoes enable row level security;
 
-do $$
-declare t text;
-begin
-  foreach t in array['turmas','alunos','graduacoes','presencas','mensalidades','exames_faixa','parcelas_exame','convocacoes'] loop
-    execute format('drop policy if exists "admins_all" on public.%I', t);
-    execute format('create policy "admins_all" on public.%I for all to authenticated using (true) with check (true)', t);
-  end loop;
-end $$;
+drop policy if exists "admins_all" on public.turmas;
+create policy "admins_all" on public.turmas for all to authenticated using (true) with check (true);
+drop policy if exists "admins_all" on public.alunos;
+create policy "admins_all" on public.alunos for all to authenticated using (true) with check (true);
+drop policy if exists "admins_all" on public.graduacoes;
+create policy "admins_all" on public.graduacoes for all to authenticated using (true) with check (true);
+drop policy if exists "admins_all" on public.presencas;
+create policy "admins_all" on public.presencas for all to authenticated using (true) with check (true);
+drop policy if exists "admins_all" on public.mensalidades;
+create policy "admins_all" on public.mensalidades for all to authenticated using (true) with check (true);
+drop policy if exists "admins_all" on public.exames_faixa;
+create policy "admins_all" on public.exames_faixa for all to authenticated using (true) with check (true);
+drop policy if exists "admins_all" on public.parcelas_exame;
+create policy "admins_all" on public.parcelas_exame for all to authenticated using (true) with check (true);
+drop policy if exists "admins_all" on public.convocacoes;
+create policy "admins_all" on public.convocacoes for all to authenticated using (true) with check (true);
 
 -- ============ AUTH — 3 ADMINISTRADORES ============
 -- O Supabase Auth NÃO é criado por SQL. Faça no painel:
