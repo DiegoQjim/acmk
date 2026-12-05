@@ -817,7 +817,7 @@ function CampeonatosTab({ db, update }: { db: DB; update: (fn: (d: DB) => DB) =>
   const etapaDe = (id: string) => etapas.find((e) => e.id === id)
 
   // Resumo por atleta no campeonato selecionado: colocações em todas as
-  // etapas, quantos pódios (1º a 3º) e a melhor colocação.
+  // etapas, quantos ouros (1º), pratas (2º) e bronzes (3º) e a melhor colocação.
   const resumoPorAtleta = useMemo(() => {
     const mapa = new Map<string, { colocacoes: { etapa: EtapaCampeonato; categoria: string; colocacao: number }[] }>()
     for (const r of resultadosDoCampeonato) {
@@ -830,11 +830,21 @@ function CampeonatosTab({ db, update }: { db: DB; update: (fn: (d: DB) => DB) =>
       .map(([alunoId, v]) => ({
         alunoId,
         colocacoes: v.colocacoes.sort((a, b) => a.etapa.numero - b.etapa.numero),
+        ouro: v.colocacoes.filter((c) => c.colocacao === 1).length,
+        prata: v.colocacoes.filter((c) => c.colocacao === 2).length,
+        bronze: v.colocacoes.filter((c) => c.colocacao === 3).length,
         podios: v.colocacoes.filter((c) => c.colocacao <= 3).length,
         melhor: Math.min(...v.colocacoes.map((c) => c.colocacao)),
       }))
-      .sort((a, b) => a.melhor - b.melhor || b.podios - a.podios)
+      .sort((a, b) => b.ouro - a.ouro || b.prata - a.prata || b.bronze - a.bronze || a.melhor - b.melhor)
   }, [resultadosDoCampeonato, etapas])
+
+  const totaisMedalhas = useMemo(() => ({
+    ouro: resumoPorAtleta.reduce((s, r) => s + r.ouro, 0),
+    prata: resumoPorAtleta.reduce((s, r) => s + r.prata, 0),
+    bronze: resumoPorAtleta.reduce((s, r) => s + r.bronze, 0),
+    total: resumoPorAtleta.reduce((s, r) => s + r.podios, 0),
+  }), [resumoPorAtleta])
 
   const criarCampeonato = () => {
     const c: Campeonato = { id: uid(), tipo, ano, criadoEm: hojeISO() }
@@ -1026,16 +1036,30 @@ function CampeonatosTab({ db, update }: { db: DB; update: (fn: (d: DB) => DB) =>
       {campeonato && (
         <div className="card"><h2>Resumo por atleta — Campeonato {tipo} {ano}</h2>
           {!resumoPorAtleta.length && <p>Nenhuma colocação registrada neste campeonato ainda.</p>}
-          <table><thead><tr><th>Atleta</th><th>Colocações</th><th>Pódios (1º a 3º)</th><th>Melhor colocação</th></tr></thead>
+          {!!resumoPorAtleta.length && (
+          <table><thead><tr><th>Atleta</th><th>Ouro (1º lugar)</th><th>Prata (2º lugar)</th><th>Bronze (3º lugar)</th><th>Total de medalhas</th><th>Melhor colocação</th><th>Colocações</th></tr></thead>
           <tbody>{resumoPorAtleta.map((r) => {
             const a = alunoDe(r.alunoId)
             return (<tr key={r.alunoId}>
               <td>{a?.nome || '—'}</td>
-              <td>{r.colocacoes.map((c) => `Etapa ${c.etapa.numero} — ${c.categoria}: ${formatarColocacao(c.colocacao)}`).join(' · ')}</td>
-              <td>{r.podios}</td>
+              <td>{r.ouro}</td>
+              <td>{r.prata}</td>
+              <td>{r.bronze}</td>
+              <td><strong>{r.podios}</strong></td>
               <td><strong>{formatarColocacao(r.melhor)}</strong></td>
+              <td>{r.colocacoes.map((c) => `Etapa ${c.etapa.numero} — ${c.categoria}: ${formatarColocacao(c.colocacao)}`).join(' · ')}</td>
             </tr>)
-          })}</tbody></table>
+          })}</tbody>
+          <tfoot><tr>
+            <td><strong>Total</strong></td>
+            <td><strong>{totaisMedalhas.ouro}</strong></td>
+            <td><strong>{totaisMedalhas.prata}</strong></td>
+            <td><strong>{totaisMedalhas.bronze}</strong></td>
+            <td><strong>{totaisMedalhas.total}</strong></td>
+            <td>—</td>
+            <td>{resultadosDoCampeonato.length} resultados</td>
+          </tr></tfoot></table>
+          )}
         </div>
       )}
 
