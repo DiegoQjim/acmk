@@ -4,13 +4,17 @@ import {
   ORDEM_FAIXAS,
   faixaDeKyu,
   type Aluno,
+  type Campeonato,
   type Convocacao,
   type DB,
+  type EtapaCampeonato,
   type ExameFaixa,
   type Graduacao,
   type Mensalidade,
   type Professor,
   type Responsavel,
+  type ResultadoCampeonato,
+  type TipoCampeonato,
   type Turma,
 } from './types'
 import {
@@ -34,7 +38,7 @@ import {
   waLink,
 } from './store'
 
-type Tab = 'inicio' | 'turmas' | 'alunos' | 'professores' | 'presenca' | 'pagamentos' | 'convocacoes'
+type Tab = 'inicio' | 'turmas' | 'alunos' | 'professores' | 'presenca' | 'pagamentos' | 'convocacoes' | 'campeonatos'
 
 const emptyResp = (): Responsavel => ({ nome: '', parentesco: '', telefone: '', whatsapp: '', email: '' })
 const emptyAluno = (): Aluno => ({
@@ -269,7 +273,7 @@ export default function App() {
       </div>
 
       <div className="nav">
-        {([['inicio', 'Início'], ['turmas', 'Turmas'], ['alunos', 'Alunos'], ['professores', 'Professores'], ['presenca', 'Presença'], ['pagamentos', 'Pagamentos'], ['convocacoes', 'Convocações']] as [Tab, string][]).map(([k, label]) => (
+        {([['inicio', 'Início'], ['turmas', 'Turmas'], ['alunos', 'Alunos'], ['professores', 'Professores'], ['presenca', 'Presença'], ['pagamentos', 'Pagamentos'], ['convocacoes', 'Convocações'], ['campeonatos', 'Campeonatos']] as [Tab, string][]).map(([k, label]) => (
           <button key={k} className={tab === k ? 'active' : ''} onClick={() => setTab(k)}>{label}</button>
         ))}
       </div>
@@ -308,6 +312,7 @@ export default function App() {
         {tab === 'presenca' && <PresencaTab db={db} update={update} />}
         {tab === 'pagamentos' && <PagamentosTab db={db} update={update} />}
         {tab === 'convocacoes' && <ConvocacoesTab db={db} update={update} />}
+        {tab === 'campeonatos' && <CampeonatosTab db={db} update={update} />}
       </div>
     </div>
   )
@@ -784,6 +789,268 @@ function ConvocacoesTab({ db, update }: { db: DB; update: (fn: (d: DB) => DB) =>
           </div>
         ) })}
       {!db.convocacoes.length && <p>Nenhuma convocação ainda.</p>}
+    </div>
+  )
+}
+
+/** Colocação formatada: 1 = "1º lugar", 2 = "2º lugar", ... */
+const formatarColocacao = (n: number) => `${n}º lugar`
+
+/** Campeonatos (Estadual e Brasileiro): cada um é de um ano e tem até
+ * 6 etapas. Em cada etapa, registra-se a colocação de cada atleta numa
+ * categoria digitada livremente (ex.: "Kata Júnior", "Kumite -60kg"). */
+function CampeonatosTab({ db, update }: { db: DB; update: (fn: (d: DB) => DB) => void }) {
+  const anoAtual = new Date().getFullYear()
+  const [tipo, setTipo] = useState<TipoCampeonato>('Estadual')
+  const [ano, setAno] = useState(anoAtual)
+  const [etapaForm, setEtapaForm] = useState<EtapaCampeonato | null>(null)
+  const [resForm, setResForm] = useState<{ etapaId: string; id: string; alunoId: string; categoria: string; colocacao: number } | null>(null)
+
+  const campeonato = db.campeonatos.find((c) => c.tipo === tipo && c.ano === ano)
+  const etapas = (campeonato ? db.etapasCampeonato.filter((e) => e.campeonatoId === campeonato.id) : [])
+    .sort((a, b) => a.numero - b.numero)
+  const resultadosDoCampeonato = db.resultadosCampeonato.filter((r) =>
+    etapas.some((e) => e.id === r.etapaId),
+  )
+  const alunosAtivos = db.alunos.filter((a) => a.ativo)
+  const alunoDe = (id: string) => db.alunos.find((a) => a.id === id)
+  const etapaDe = (id: string) => etapas.find((e) => e.id === id)
+
+  // Resumo por atleta no campeonato selecionado: colocações em todas as
+  // etapas, quantos pódios (1º a 3º) e a melhor colocação.
+  const resumoPorAtleta = useMemo(() => {
+    const mapa = new Map<string, { colocacoes: { etapa: EtapaCampeonato; categoria: string; colocacao: number }[] }>()
+    for (const r of resultadosDoCampeonato) {
+      const etapa = etapaDe(r.etapaId)
+      if (!etapa) continue
+      if (!mapa.has(r.alunoId)) mapa.set(r.alunoId, { colocacoes: [] })
+      mapa.get(r.alunoId)!.colocacoes.push({ etapa, categoria: r.categoria, colocacao: r.colocacao })
+    }
+    return [...mapa.entries()]
+      .map(([alunoId, v]) => ({
+        alunoId,
+        colocacoes: v.colocacoes.sort((a, b) => a.etapa.numero - b.etapa.numero),
+        podios: v.colocacoes.filter((c) => c.colocacao <= 3).length,
+        melhor: Math.min(...v.colocacoes.map((c) => c.colocacao)),
+      }))
+      .sort((a, b) => a.melhor - b.melhor || b.podios - a.podios)
+  }, [resultadosDoCampeonato, etapas])
+
+  const criarCampeonato = () => {
+    const c: Campeonato = { id: uid(), tipo, ano, criadoEm: hojeISO() }
+    update((d) => { d.campeonatos.push(c); return d })
+  }
+
+  const salvarEtapa = () => {
+    if (!campeonato || !etapaForm) return
+    if (!etapaForm.nome.trim()) return alert('Informe o nome da etapa.')
+    if (etapas.some((e) => e.numero === etapaForm.numero && e.id !== etapaForm.id)) {
+      return alert(`Já existe a etapa ${etapaForm.numero} neste campeonato.`)
+    }
+    update((d) => {
+      const i = d.etapasCampeonato.findIndex((e) => e.id === etapaForm.id)
+      if (i >= 0) d.etapasCampeonato[i] = etapaForm
+      else d.etapasCampeonato.push(etapaForm)
+      return d
+    })
+    setEtapaForm(null)
+  }
+
+  const salvarResultado = () => {
+    if (!resForm) return
+    if (!resForm.alunoId) return alert('Escolha um atleta.')
+    if (!resForm.categoria.trim()) return alert('Informe a categoria que o atleta competiu (ex.: Kata Júnior, Kumite -60kg).')
+    if (!resForm.colocacao || resForm.colocacao < 1) return alert('Informe a colocação (1º, 2º, 3º…).')
+    const r: ResultadoCampeonato = {
+      id: resForm.id, etapaId: resForm.etapaId, alunoId: resForm.alunoId,
+      categoria: resForm.categoria.trim(), colocacao: Math.floor(resForm.colocacao), criadoEm: hojeISO(),
+    }
+    update((d) => {
+      const i = d.resultadosCampeonato.findIndex((x) => x.id === r.id)
+      if (i >= 0) d.resultadosCampeonato[i] = r
+      else d.resultadosCampeonato.push(r)
+      return d
+    })
+    setResForm(null)
+  }
+
+  const novaEtapa = (): EtapaCampeonato => {
+    const usados = new Set(etapas.map((e) => e.numero))
+    const numero = [1, 2, 3, 4, 5, 6].find((n) => !usados.has(n)) ?? 1
+    return { id: uid(), campeonatoId: campeonato!.id, numero, nome: `Etapa ${numero}`, data: hojeISO(), local: '', criadoEm: hojeISO() }
+  }
+
+  return (
+    <div>
+      <div className="card"><h2>Campeonatos</h2>
+        <p>Organize as colocações dos atletas no Campeonato Estadual e no Campeonato Brasileiro. Cada campeonato tem até 6 etapas por ano.</p>
+        <div className="row">
+          <div style={{ flex: 1 }}><label>Campeonato</label>
+            <select value={tipo} onChange={(e) => setTipo(e.target.value as TipoCampeonato)}>
+              <option value="Estadual">Campeonato Estadual</option>
+              <option value="Brasileiro">Campeonato Brasileiro</option>
+            </select>
+          </div>
+          <div style={{ flex: 1 }}><label>Ano</label>
+            <input type="number" value={ano} onChange={(e) => setAno(Number(e.target.value))} />
+          </div>
+        </div>
+
+        {!campeonato && (
+          <div>
+            <p>Nenhum registro do Campeonato {tipo} de {ano} ainda.</p>
+            <button className="btn" onClick={criarCampeonato}>+ Criar Campeonato {tipo} {ano}</button>
+          </div>
+        )}
+
+        {campeonato && (
+          <div>
+            <p><strong>Campeonato {tipo} {ano}</strong> · {etapas.length} de 6 etapas · {resultadosDoCampeonato.length} resultados · {resultadosDoCampeonato.filter((r) => r.colocacao === 1).length} ouros</p>
+            <button className="btn small ghost" onClick={() => {
+              if (!confirm(`Excluir o Campeonato ${tipo} ${ano} com todas as etapas e colocações?`)) return
+              update((d) => {
+                const idsEtapas = new Set(d.etapasCampeonato.filter((e) => e.campeonatoId === campeonato.id).map((e) => e.id))
+                d.resultadosCampeonato = d.resultadosCampeonato.filter((r) => !idsEtapas.has(r.etapaId))
+                d.etapasCampeonato = d.etapasCampeonato.filter((e) => e.campeonatoId !== campeonato.id)
+                d.campeonatos = d.campeonatos.filter((c) => c.id !== campeonato.id)
+                return d
+              })
+            }}>Excluir campeonato</button>
+          </div>
+        )}
+      </div>
+
+      {campeonato && (
+        <div className="card"><h2>Etapas — Campeonato {tipo} {ano}</h2>
+          <button className="btn" onClick={() => {
+            if (etapas.length >= 6) return alert('Este campeonato já tem as 6 etapas do ano.')
+            setResForm(null); setEtapaForm(novaEtapa())
+          }}>+ Adicionar etapa</button>
+
+          {etapaForm && (
+            <div className="card">
+              <h3>{db.etapasCampeonato.some((e) => e.id === etapaForm.id) ? 'Editar etapa' : 'Nova etapa'}</h3>
+              <div className="row">
+                <div style={{ flex: 1 }}><label>Número da etapa (1 a 6)</label>
+                  <select value={etapaForm.numero} onChange={(e) => setEtapaForm({ ...etapaForm, numero: Number(e.target.value) })}>
+                    {[1, 2, 3, 4, 5, 6].map((n) => <option key={n} value={n}>Etapa {n}</option>)}
+                  </select>
+                </div>
+                <div style={{ flex: 2 }}><label>Nome da etapa</label>
+                  <input value={etapaForm.nome} onChange={(e) => setEtapaForm({ ...etapaForm, nome: e.target.value })} placeholder="Ex.: Etapa 1 — Rio de Janeiro" />
+                </div>
+              </div>
+              <div className="row">
+                <div style={{ flex: 1 }}><label>Data</label><input type="date" value={etapaForm.data} onChange={(e) => setEtapaForm({ ...etapaForm, data: e.target.value })} /></div>
+                <div style={{ flex: 1 }}><label>Local</label><input value={etapaForm.local} onChange={(e) => setEtapaForm({ ...etapaForm, local: e.target.value })} placeholder="Ex.: Ginásio do Maracanãzinho" /></div>
+              </div>
+              <div className="row" style={{ marginTop: 12 }}>
+                <button className="btn" onClick={salvarEtapa}>Salvar etapa</button>
+                <button className="btn ghost" onClick={() => setEtapaForm(null)}>Cancelar</button>
+              </div>
+            </div>
+          )}
+
+          {!etapas.length && <p>Nenhuma etapa ainda. Toque em “Adicionar etapa”.</p>}
+
+          {etapas.map((etapa) => {
+            const resultados = db.resultadosCampeonato
+              .filter((r) => r.etapaId === etapa.id)
+              .sort((a, b) => a.colocacao - b.colocacao)
+            return (
+              <div key={etapa.id} className="card">
+                <div className="row" style={{ justifyContent: 'space-between' }}>
+                  <h3>Etapa {etapa.numero} — {etapa.nome}</h3>
+                  <div className="row">
+                    <button className="btn small dark" onClick={() => { setResForm(null); setEtapaForm(structuredClone(etapa)) }}>Editar etapa</button>
+                    <button className="btn small ghost" onClick={() => {
+                      if (!confirm(`Excluir a etapa ${etapa.numero} e todas as colocações dela?`)) return
+                      update((d) => {
+                        d.resultadosCampeonato = d.resultadosCampeonato.filter((r) => r.etapaId !== etapa.id)
+                        d.etapasCampeonato = d.etapasCampeonato.filter((e) => e.id !== etapa.id)
+                        return d
+                      })
+                    }}>Excluir etapa</button>
+                  </div>
+                </div>
+                <p>{etapa.data || 'Sem data'} {etapa.local ? `· ${etapa.local}` : ''} · {resultados.length} colocações registradas</p>
+
+                <table><thead><tr><th>Colocação</th><th>Atleta</th><th>Categoria</th><th></th></tr></thead>
+                <tbody>{resultados.map((r) => {
+                  const a = alunoDe(r.alunoId)
+                  return (<tr key={r.id}>
+                    <td><strong>{formatarColocacao(r.colocacao)}</strong></td>
+                    <td>{a?.nome || '—'}</td>
+                    <td>{r.categoria}</td>
+                    <td><div className="row">
+                      <button className="btn small dark" onClick={() => setResForm({ etapaId: etapa.id, id: r.id, alunoId: r.alunoId, categoria: r.categoria, colocacao: r.colocacao })}>Editar</button>
+                      <button className="btn small ghost" onClick={() => {
+                        if (confirm('Excluir este resultado?')) update((d) => { d.resultadosCampeonato = d.resultadosCampeonato.filter((x) => x.id !== r.id); return d })
+                      }}>Excluir</button>
+                    </div></td>
+                  </tr>)
+                })}</tbody></table>
+                {!resultados.length && <p>Nenhuma colocação registrada nesta etapa.</p>}
+
+                {resForm?.etapaId === etapa.id ? (
+                  <div className="card">
+                    <h3>{db.resultadosCampeonato.some((x) => x.id === resForm.id) ? 'Editar colocação' : 'Nova colocação'}</h3>
+                    <label>Atleta</label>
+                    <select value={resForm.alunoId} onChange={(e) => setResForm({ ...resForm, alunoId: e.target.value })}>
+                      <option value="">Escolher atleta…</option>
+                      {alunosAtivos.map((a) => <option key={a.id} value={a.id}>{a.nome} — {a.kyuAtual} · {a.faixaAtual}</option>)}
+                    </select>
+                    <label>Categoria que competiu (digite livremente)</label>
+                    <input value={resForm.categoria} onChange={(e) => setResForm({ ...resForm, categoria: e.target.value })} placeholder="Ex.: Kata Júnior, Kumite -60kg" />
+                    <label>Colocação</label>
+                    <input type="number" min={1} value={resForm.colocacao} onChange={(e) => setResForm({ ...resForm, colocacao: Number(e.target.value) })} />
+                    <p>Vai aparecer como: <strong>{formatarColocacao(resForm.colocacao || 1)}</strong></p>
+                    <div className="row" style={{ marginTop: 12 }}>
+                      <button className="btn" onClick={salvarResultado}>Salvar colocação</button>
+                      <button className="btn ghost" onClick={() => setResForm(null)}>Cancelar</button>
+                    </div>
+                  </div>
+                ) : (
+                  <button className="btn small" onClick={() => {
+                    if (!alunosAtivos.length) return alert('Cadastre um aluno ativo primeiro.')
+                    setEtapaForm(null)
+                    setResForm({ etapaId: etapa.id, id: uid(), alunoId: alunosAtivos[0].id, categoria: '', colocacao: 1 })
+                  }}>+ Registrar colocação</button>
+                )}
+              </div>
+            )
+          })}
+        </div>
+      )}
+
+      {campeonato && (
+        <div className="card"><h2>Resumo por atleta — Campeonato {tipo} {ano}</h2>
+          {!resumoPorAtleta.length && <p>Nenhuma colocação registrada neste campeonato ainda.</p>}
+          <table><thead><tr><th>Atleta</th><th>Colocações</th><th>Pódios (1º a 3º)</th><th>Melhor colocação</th></tr></thead>
+          <tbody>{resumoPorAtleta.map((r) => {
+            const a = alunoDe(r.alunoId)
+            return (<tr key={r.alunoId}>
+              <td>{a?.nome || '—'}</td>
+              <td>{r.colocacoes.map((c) => `Etapa ${c.etapa.numero} — ${c.categoria}: ${formatarColocacao(c.colocacao)}`).join(' · ')}</td>
+              <td>{r.podios}</td>
+              <td><strong>{formatarColocacao(r.melhor)}</strong></td>
+            </tr>)
+          })}</tbody></table>
+        </div>
+      )}
+
+      {db.campeonatos.length > 0 && (
+        <div className="card"><h2>Todos os campeonatos</h2>
+          <ul>{[...db.campeonatos].sort((a, b) => b.ano - a.ano || a.tipo.localeCompare(b.tipo)).map((c) => (
+            <li key={c.id}>
+              <button className="btn small ghost" onClick={() => { setTipo(c.tipo); setAno(c.ano) }}>
+                Campeonato {c.tipo} {c.ano}
+              </button>
+              {' '}· {db.etapasCampeonato.filter((e) => e.campeonatoId === c.id).length} etapas · {db.resultadosCampeonato.filter((r) => db.etapasCampeonato.some((e) => e.id === r.etapaId && e.campeonatoId === c.id)).length} resultados
+            </li>
+          ))}</ul>
+        </div>
+      )}
     </div>
   )
 }

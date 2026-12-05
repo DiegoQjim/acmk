@@ -23,6 +23,9 @@ export const emptyDB: DB = {
   mensalidades: [],
   exames: [],
   convocacoes: [],
+  campeonatos: [],
+  etapasCampeonato: [],
+  resultadosCampeonato: [],
 }
 
 /**
@@ -139,7 +142,7 @@ function normalizarIds(db: DB): DB {
     if (!mapa.has(id)) mapa.set(id, uid())
     return mapa.get(id)!
   }
-  if (mapa.size === 0 && [...db.turmas, ...db.alunos, ...db.professores, ...db.presencas, ...db.mensalidades, ...db.exames, ...db.convocacoes].every((r) => isUuid(r.id))) {
+  if (mapa.size === 0 && [...db.turmas, ...db.alunos, ...db.professores, ...db.presencas, ...db.mensalidades, ...db.exames, ...db.convocacoes, ...db.campeonatos, ...db.etapasCampeonato, ...db.resultadosCampeonato].every((r) => isUuid(r.id))) {
     // Caminho rápido: já está tudo em UUID; ainda assim normaliza parcelas.
     db.exames.forEach((e) => {
       e.parcelasDetalhe.forEach((p) => {
@@ -181,6 +184,16 @@ function normalizarIds(db: DB): DB {
     c.id = novoId(c.id)
     c.alunoId = novoId(c.alunoId)
   })
+  db.campeonatos.forEach((c) => { c.id = novoId(c.id) })
+  db.etapasCampeonato.forEach((e) => {
+    e.id = novoId(e.id)
+    e.campeonatoId = novoId(e.campeonatoId)
+  })
+  db.resultadosCampeonato.forEach((r) => {
+    r.id = novoId(r.id)
+    r.etapaId = novoId(r.etapaId)
+    r.alunoId = novoId(r.alunoId)
+  })
   return db
 }
 
@@ -192,7 +205,10 @@ export const isDbVazio = (db: DB) =>
   !db.presencas.length &&
   !db.mensalidades.length &&
   !db.exames.length &&
-  !db.convocacoes.length
+  !db.convocacoes.length &&
+  !db.campeonatos.length &&
+  !db.etapasCampeonato.length &&
+  !db.resultadosCampeonato.length
 
 /** Mescla remoto no local sem apagar dados que só existem no local:
  * por coleção, se o local está vazio usa o remoto; senão mantém o local
@@ -211,6 +227,9 @@ export function mergeDBs(local: DB, remoto: DB): DB {
     mensalidades: mesclar(local.mensalidades, remoto.mensalidades),
     exames: mesclar(local.exames, remoto.exames),
     convocacoes: mesclar(local.convocacoes, remoto.convocacoes),
+    campeonatos: mesclar(local.campeonatos, remoto.campeonatos),
+    etapasCampeonato: mesclar(local.etapasCampeonato, remoto.etapasCampeonato),
+    resultadosCampeonato: mesclar(local.resultadosCampeonato, remoto.resultadosCampeonato),
   }
 }
 
@@ -404,6 +423,36 @@ export async function syncToSupabase(db: DB) {
         data_confirmacao: c.dataConfirmacao || null,
       })),
     )
+    // Campeonatos: Estadual e Brasileiro, com até 6 etapas por ano.
+    await upsert(
+      'campeonatos',
+      db.campeonatos.map((c) => ({
+        id: c.id,
+        tipo: c.tipo,
+        ano: c.ano,
+      })),
+    )
+    await upsert(
+      'etapas_campeonato',
+      db.etapasCampeonato.map((e) => ({
+        id: e.id,
+        campeonato_id: e.campeonatoId,
+        numero: e.numero,
+        nome: e.nome,
+        data: e.data || null,
+        local: e.local,
+      })),
+    )
+    await upsert(
+      'resultados_campeonato',
+      db.resultadosCampeonato.map((r) => ({
+        id: r.id,
+        etapa_id: r.etapaId,
+        aluno_id: r.alunoId,
+        categoria: r.categoria,
+        colocacao: r.colocacao,
+      })),
+    )
     // Histórico de graduações dos alunos na tabela própria (além do jsonb
     // guardado em alunos.graduacoes, que o download usa como prioridade).
     await upsert(
@@ -441,7 +490,7 @@ const arr = <T>(v: unknown): T[] => (Array.isArray(v) ? (v as T[]) : [])
 export async function syncFromSupabase(): Promise<DB | null> {
   if (!supabase) return null
   try {
-    const [turmas, alunos, professores, mensalidades, presencas, exames, parcelas, convocacoes, graduacoes] =
+    const [turmas, alunos, professores, mensalidades, presencas, exames, parcelas, convocacoes, graduacoes, campeonatos, etapasCampeonato, resultadosCampeonato] =
       await Promise.all([
         supabase.from('turmas').select('*'),
         supabase.from('alunos').select('*'),
@@ -452,8 +501,11 @@ export async function syncFromSupabase(): Promise<DB | null> {
         supabase.from('parcelas_exame').select('*'),
         supabase.from('convocacoes').select('*'),
         supabase.from('graduacoes').select('*'),
+        supabase.from('campeonatos').select('*'),
+        supabase.from('etapas_campeonato').select('*'),
+        supabase.from('resultados_campeonato').select('*'),
       ])
-    for (const r of [turmas, alunos, professores, mensalidades, presencas, exames, parcelas, convocacoes, graduacoes]) {
+    for (const r of [turmas, alunos, professores, mensalidades, presencas, exames, parcelas, convocacoes, graduacoes, campeonatos, etapasCampeonato, resultadosCampeonato]) {
       if (r.error) throw r.error
     }
     const gradsPorAluno = new Map<string, Row[]>()
@@ -581,6 +633,29 @@ export async function syncFromSupabase(): Promise<DB | null> {
         statusConfirmacao: str(c.status_confirmacao, 'aguardando') as never,
         infoConfirmacao: str(c.info_confirmacao),
         dataConfirmacao: (c.data_confirmacao as string) || undefined,
+      })),
+      campeonatos: ((campeonatos.data ?? []) as Row[]).map((c) => ({
+        id: str(c.id),
+        tipo: (str(c.tipo, 'Estadual') === 'Brasileiro' ? 'Brasileiro' : 'Estadual') as never,
+        ano: num(c.ano, new Date().getFullYear()),
+        criadoEm: str(c.created_at, hojeISO()),
+      })),
+      etapasCampeonato: ((etapasCampeonato.data ?? []) as Row[]).map((e) => ({
+        id: str(e.id),
+        campeonatoId: str(e.campeonato_id),
+        numero: num(e.numero, 1),
+        nome: str(e.nome),
+        data: str(e.data),
+        local: str(e.local),
+        criadoEm: str(e.created_at, hojeISO()),
+      })),
+      resultadosCampeonato: ((resultadosCampeonato.data ?? []) as Row[]).map((r) => ({
+        id: str(r.id),
+        etapaId: str(r.etapa_id),
+        alunoId: str(r.aluno_id),
+        categoria: str(r.categoria),
+        colocacao: num(r.colocacao, 1),
+        criadoEm: str(r.created_at, hojeISO()),
       })),
     }
     // Aplica as mesmas normalizações do local (kyu + ids).

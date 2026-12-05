@@ -183,6 +183,41 @@ export interface DB {
   mensalidades: Mensalidade[]
   exames: ExameFaixa[]
   convocacoes: Convocacao[]
+  campeonatos: Campeonato[]
+  etapasCampeonato: EtapaCampeonato[]
+  resultadosCampeonato: ResultadoCampeonato[]
+}
+
+/** Campeonatos que a escola disputa no ano: Estadual e Brasileiro.
+ * Cada campeonato tem um ano e até 6 etapas. */
+export type TipoCampeonato = 'Estadual' | 'Brasileiro'
+
+export interface Campeonato {
+  id: string
+  tipo: TipoCampeonato
+  ano: number
+  criadoEm: string
+}
+
+export interface EtapaCampeonato {
+  id: string
+  campeonatoId: string
+  numero: number // 1 a 6
+  nome: string
+  data: string
+  local: string
+  criadoEm: string
+}
+
+/** Colocação de um atleta numa etapa. A categoria é texto livre
+ * (ex.: "Kata Júnior", "Kumite -60kg") — não há lista fixa. */
+export interface ResultadoCampeonato {
+  id: string
+  etapaId: string
+  alunoId: string
+  categoria: string
+  colocacao: number // 1 = 1º lugar, 2 = 2º lugar, ...
+  criadoEm: string
 }
 
 export const ADMIN_EMAILS = [

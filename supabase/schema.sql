@@ -141,12 +141,48 @@ create table if not exists public.convocacoes (
   created_at timestamptz default now()
 );
 
+-- ============ CAMPEONATOS (Estadual e Brasileiro) ============
+-- Cada campeonato é de um ano e tem até 6 etapas. Em cada etapa, cada
+-- atleta tem uma colocação numa categoria digitada livremente
+-- (ex.: "Kata Júnior", "Kumite -60kg") — sem lista fixa de categorias.
+create table if not exists public.campeonatos (
+  id uuid primary key default gen_random_uuid(),
+  tipo text not null check (tipo in ('Estadual', 'Brasileiro')),
+  ano int not null,
+  unique (tipo, ano),
+  created_at timestamptz default now()
+);
+
+create table if not exists public.etapas_campeonato (
+  id uuid primary key default gen_random_uuid(),
+  campeonato_id uuid not null references public.campeonatos(id) on delete cascade,
+  numero int not null check (numero between 1 and 6),
+  nome text not null default '',
+  data date,
+  local text default '',
+  unique (campeonato_id, numero),
+  created_at timestamptz default now()
+);
+
+create table if not exists public.resultados_campeonato (
+  id uuid primary key default gen_random_uuid(),
+  etapa_id uuid not null references public.etapas_campeonato(id) on delete cascade,
+  aluno_id uuid not null references public.alunos(id) on delete cascade,
+  categoria text not null default '',
+  colocacao int not null check (colocacao >= 1),
+  unique (etapa_id, aluno_id, categoria),
+  created_at timestamptz default now()
+);
+
 -- Índices úteis
 create index if not exists idx_alunos_turma on public.alunos(turma_id);
 create index if not exists idx_alunos_nome on public.alunos(nome);
 create index if not exists idx_professores_nome on public.professores(nome);
 create index if not exists idx_mensalidades_comp on public.mensalidades(competencia);
 create index if not exists idx_presencas_data on public.presencas(data);
+create index if not exists idx_etapas_campeonato on public.etapas_campeonato(campeonato_id);
+create index if not exists idx_resultados_etapa on public.resultados_campeonato(etapa_id);
+create index if not exists idx_resultados_aluno on public.resultados_campeonato(aluno_id);
 
 -- ============ RLS (Row Level Security) ============
 -- Política simples e adequada para 3 administradores autenticados:
@@ -165,6 +201,9 @@ alter table public.mensalidades enable row level security;
 alter table public.exames_faixa enable row level security;
 alter table public.parcelas_exame enable row level security;
 alter table public.convocacoes enable row level security;
+alter table public.campeonatos enable row level security;
+alter table public.etapas_campeonato enable row level security;
+alter table public.resultados_campeonato enable row level security;
 
 drop policy if exists "admins_all" on public.turmas;
 create policy "admins_all" on public.turmas for all to authenticated using (true) with check (true);
@@ -184,6 +223,12 @@ drop policy if exists "admins_all" on public.parcelas_exame;
 create policy "admins_all" on public.parcelas_exame for all to authenticated using (true) with check (true);
 drop policy if exists "admins_all" on public.convocacoes;
 create policy "admins_all" on public.convocacoes for all to authenticated using (true) with check (true);
+drop policy if exists "admins_all" on public.campeonatos;
+create policy "admins_all" on public.campeonatos for all to authenticated using (true) with check (true);
+drop policy if exists "admins_all" on public.etapas_campeonato;
+create policy "admins_all" on public.etapas_campeonato for all to authenticated using (true) with check (true);
+drop policy if exists "admins_all" on public.resultados_campeonato;
+create policy "admins_all" on public.resultados_campeonato for all to authenticated using (true) with check (true);
 
 -- ============ MIGRAÇÃO — NOVA NUMERAÇÃO DOS KYUS ============
 -- Nova ordem (confirmada): 8º Branca, 7º Branca ponta amarela, 6º Amarela,

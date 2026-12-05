@@ -2,6 +2,8 @@
 
 Sistema de gestão da escola de karatê: alunos, turmas, presença, mensalidades,
 pagamento de exame de faixa (com parcelamento), convocações para exame de faixa
+(com imagem do convite), aniversariantes do mês, e campeonatos Estadual e
+Brasileiro com até 6 etapas por ano e colocações por atleta e categoria.
 e cobrança por WhatsApp/e-mail.
 
 - **Visual:** vermelho, preto e branco. Todos os rótulos/enunciados em vermelho.
@@ -26,7 +28,7 @@ e cobrança por WhatsApp/e-mail.
 
 | Arquivo/pasta | O que é |
 |---|---|
-| `src/App.tsx` | O app completo (Início, Turmas, Alunos, Presença, Pagamentos, Convocações) |
+| `src/App.tsx` | O app completo (Início, Turmas, Alunos, Professores, Presença, Pagamentos, Convocações, Campeonatos) |
 | `src/types.ts` | Tipos, ordem das faixas e lista dos 3 e-mails de administrador |
 | `src/store.ts` | Persistência local (localStorage) + sincronização opcional com Supabase |
 | `supabase/schema.sql` | Tabelas, índices e RLS para rodar no Supabase |
