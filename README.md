@@ -174,6 +174,17 @@ npm run preview
   **Table Editor → … → Export** (CSV) e guarde no Google Drive do Diego.
 - **Modo local:** não há backup automático — os dados ficam só no navegador.
 
+> **Atualização do banco:** depois de publicar esta versão, rode o
+> `supabase/schema.sql` mais uma vez no SQL Editor (é seguro repetir: usa
+> `IF NOT EXISTS` e a migração é idempotente). Isso cria a coluna
+> `pago_em` em `parcelas_exame`, sem a qual a data do pagamento da parcela
+> não é salva no banco e o "Recebido no mês" não aparece em outro aparelho.
+> No app, ao entrar, os dados do Supabase são baixados e mesclados com o
+> local; o botão **Recarregar dados do Supabase** faz isso manualmente.
+> "Recebido no mês" soma o que foi pago neste mês (pela data do pagamento);
+> lançar um exame sem marcar a parcela como paga conta em **A receber**,
+> não em recebido.
+
 ## O que ainda falta para o uso real
 
 - [ ] Criar as contas GitHub, Supabase e Vercel (passo 1).

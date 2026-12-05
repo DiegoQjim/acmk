@@ -17,15 +17,18 @@ import {
   fileToDataUrl,
   formatarBRL,
   hojeISO,
+  isDbVazio,
   isSupabaseConfigured,
   loadLocal,
   mailtoLink,
   mascaraCPF,
   mascaraRG,
   mascaraTelefone,
+  mergeDBs,
   saveLocal,
   somenteDigitos,
   supabase,
+  syncFromSupabase,
   syncToSupabase,
   uid,
   waLink,
@@ -89,6 +92,8 @@ export default function App() {
   const [loginEmail, setLoginEmail] = useState('')
   const [loginSenha, setLoginSenha] = useState('')
   const [loginMsg, setLoginMsg] = useState('')
+  const [syncMsg, setSyncMsg] = useState('')
+  const jaBaixouRef = useRef(false)
 
   useEffect(() => { saveLocal(db); syncToSupabase(db) }, [db])
   useEffect(() => {
@@ -98,14 +103,58 @@ export default function App() {
     return () => sub.subscription.unsubscribe()
   }, [])
 
+  // Download do Supabase ao entrar: sem ele, num aparelho novo (ou após
+  // limpar o cache) o app começava vazio e o "Recebido no mês" zerava,
+  // mesmo com os dados no banco. Mescla sem apagar o que só existe no local.
+  useEffect(() => {
+    if (!supaUser || jaBaixouRef.current) return
+    jaBaixouRef.current = true
+    syncFromSupabase().then((remoto) => {
+      if (!remoto) return
+      setDb((atual) => {
+        if (isDbVazio(atual)) {
+          if (!isDbVazio(remoto)) setSyncMsg('Dados carregados do Supabase.')
+          return isDbVazio(remoto) ? atual : remoto
+        }
+        const mesclado = mergeDBs(atual, remoto)
+        return mesclado
+      })
+    })
+  }, [supaUser])
+
+  const recarregarDoSupabase = async () => {
+    setSyncMsg('Carregando dados do Supabase…')
+    const remoto = await syncFromSupabase()
+    if (!remoto) { setSyncMsg('Não foi possível carregar do Supabase.'); return }
+    setDb((atual) => mergeDBs(atual, remoto))
+    setSyncMsg(isDbVazio(remoto) ? 'Supabase sem dados para carregar.' : 'Dados atualizados do Supabase.')
+  }
+
   const update = (fn: (d: DB) => DB) => setDb((prev) => fn(structuredClone(prev)))
   const alunosAtivos = db.alunos.filter((a) => a.ativo)
   const hoje = hojeISO()
   const mesAtual = hoje.slice(0, 7)
   const presentesHoje = db.presencas.filter((p) => p.data === hoje && p.presente).length
   const mensPendentes = db.mensalidades.filter((m) => m.status !== 'pago')
-  const recebidoMes = db.mensalidades.filter((m) => m.competencia === mesAtual && m.status === 'pago').reduce((s, m) => s + m.valor, 0)
-    + db.exames.flatMap((e) => e.parcelasDetalhe).filter((p) => p.status === 'pago').reduce((s, p) => s + p.valor, 0)
+  // "Recebido no mês" = o que foi PAGO neste mês, pela data do pagamento.
+  // Antes: mensalidade só contava se a competência fosse o mês atual
+  // (pagou em dezembro uma mensalidade de novembro? não contava) e parcela
+  // de exame contava sempre que estivesse paga, sem filtro de mês.
+  // Lançar um exame sem marcar a parcela como paga NÃO conta aqui — vai
+  // para "A receber" abaixo.
+  const recebidoMes =
+    db.mensalidades
+      .filter((m) => m.status === 'pago' && (m.pagoEm ? m.pagoEm.slice(0, 7) === mesAtual : m.competencia === mesAtual))
+      .reduce((s, m) => s + m.valor, 0) +
+    db.exames.flatMap((e) =>
+      e.parcelasDetalhe.map((p) => ({ p, e })),
+    ).filter(({ p, e }) => p.status === 'pago' && (p.pagoEm ? p.pagoEm.slice(0, 7) === mesAtual : e.primeiroVencimento.slice(0, 7) === mesAtual))
+      .reduce((s, { p }) => s + p.valor, 0)
+  // "A receber" = tudo que ainda não foi pago (mensalidades + parcelas de
+  // exame), para não confundir com o que já entrou no mês.
+  const aReceber =
+    mensPendentes.reduce((s, m) => s + m.valor, 0) +
+    db.exames.flatMap((e) => e.parcelasDetalhe).filter((p) => p.status !== 'pago').reduce((s, p) => s + p.valor, 0)
   const convocados = db.convocacoes
   const convocadosConfirmados = convocados.filter((c) => c.statusConfirmacao === 'confirmado').length
   const convocadosAguardando = convocados.filter((c) => c.statusConfirmacao === 'aguardando').length
@@ -193,6 +242,7 @@ export default function App() {
           <div className="stat"><span>Presentes hoje</span><b>{presentesHoje}</b></div>
           <div className="stat"><span>Mensalidades pendentes</span><b>{mensPendentes.length}</b></div>
           <div className="stat"><span>Recebido no mês</span><b>{formatarBRL(recebidoMes)}</b></div>
+          <div className="stat"><span>A receber</span><b>{formatarBRL(aReceber)}</b></div>
           <div className="stat"><span>Convocados p/ exame</span><b>{convocados.length}</b><span className="stat-sub">{convocadosConfirmados} confirmados · {convocadosAguardando} aguardando</span></div>
         </div>
         </div>
@@ -206,6 +256,12 @@ export default function App() {
 
       <div className="container">
         {!isSupabaseConfigured && <div className="banner">Modo local: dados salvos neste navegador. Configure o Supabase (ver README) para sincronizar entre aparelhos e liberar os 3 administradores.</div>}
+        {isSupabaseConfigured && (
+          <div className="row" style={{ marginBottom: 12 }}>
+            <button className="btn small dark" onClick={recarregarDoSupabase}>Recarregar dados do Supabase</button>
+            {syncMsg && <span style={{ fontSize: 13 }}>{syncMsg}</span>}
+          </div>
+        )}
 
         {tab === 'inicio' && (
           <>
@@ -601,7 +657,7 @@ function PagamentosTab({ db, update }: { db: DB; update: (fn: (d: DB) => DB) => 
             <span>{pagas}/{e.parcelasDetalhe.length} parcelas pagas</span>
             <ul>{e.parcelasDetalhe.map((p) => (
               <li key={p.id}>Parcela {p.numero}: {formatarBRL(p.valor)} — {p.vencimento} — <span className={`badge ${p.status}`}>{p.status}</span>{' '}
-                {p.status !== 'pago' && <button className="btn small green" onClick={() => update((d) => { const ex = d.exames.find((x) => x.id === e.id); const par = ex?.parcelasDetalhe.find((y) => y.id === p.id); if (par) par.status = 'pago'; return d })}>Marcar pago</button>}{' '}
+                {p.status !== 'pago' && <button className="btn small green" onClick={() => update((d) => { const ex = d.exames.find((x) => x.id === e.id); const par = ex?.parcelasDetalhe.find((y) => y.id === p.id); if (par) { par.status = 'pago'; par.pagoEm = hojeISO() } return d })}>Marcar pago</button>}{' '}
                 <a className="btn small" target="_blank" rel="noreferrer" href={waLink(contato(a), `Olá! ACMK: parcela ${p.numero} do exame de faixa de ${a?.nome} (${formatarBRL(p.valor)}, vencimento ${p.vencimento}).`)}>Cobrar no WhatsApp</a>
               </li>))}</ul>
           </div>) })}

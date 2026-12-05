@@ -78,6 +78,8 @@ export function loadLocal(): DB {
     if (!raw) return emptyDB
     const parsed = JSON.parse(raw) as DB
     const db: DB = { ...emptyDB, ...parsed }
+    // Converte ids antigos (não-UUID) para UUID, sem quebrar referências.
+    normalizarIds(db)
     // Migra dados locais da numeração antiga para a nova (guiada pela faixa).
     db.alunos = (db.alunos ?? []).map((a) => ({
       ...a,
@@ -107,9 +109,110 @@ export function saveLocal(db: DB) {
   localStorage.setItem(KEY, JSON.stringify(db))
 }
 
-/** Gera id único. */
-export const uid = () =>
-  `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 9)}`
+/** Gera id único no formato UUID — o Supabase usa id uuid, e ids no formato
+ * antigo ("mabc123-xyz") eram rejeitados pelo Postgres, o que fazia o
+ * syncToSupabase falhar em silêncio e os dados nunca chegarem ao banco. */
+export const uid = (): string => {
+  if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) {
+    return crypto.randomUUID()
+  }
+  // Fallback UUID v4 manual (navegadores antigos).
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0
+    return (c === 'x' ? r : (r & 0x3) | 0x8).toString(16)
+  })
+}
+
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+export const isUuid = (id: string) => UUID_RE.test(id)
+
+/**
+ * Reescreve ids locais antigos (não-UUID) para UUIDs, mantendo todas as
+ * referências consistentes (turmaId, alunoId, exameId). Sem isso, registros
+ * criados antes da correção nunca conseguiriam ser salvos no Supabase.
+ */
+function normalizarIds(db: DB): DB {
+  const mapa = new Map<string, string>()
+  const novoId = (id: string) => {
+    if (!id || isUuid(id)) return id
+    if (!mapa.has(id)) mapa.set(id, uid())
+    return mapa.get(id)!
+  }
+  if (mapa.size === 0 && [...db.turmas, ...db.alunos, ...db.professores, ...db.presencas, ...db.mensalidades, ...db.exames, ...db.convocacoes].every((r) => isUuid(r.id))) {
+    // Caminho rápido: já está tudo em UUID; ainda assim normaliza parcelas.
+    db.exames.forEach((e) => {
+      e.parcelasDetalhe.forEach((p) => {
+        p.id = novoId(p.id)
+        p.exameId = novoId(p.exameId)
+      })
+    })
+    return db
+  }
+  db.turmas.forEach((t) => { t.id = novoId(t.id) })
+  db.alunos.forEach((a) => {
+    a.id = novoId(a.id)
+    a.turmaId = a.turmaId ? novoId(a.turmaId) : ''
+    a.graduacoes.forEach((g) => { g.id = novoId(g.id) })
+  })
+  db.professores.forEach((p) => {
+    p.id = novoId(p.id)
+    p.graduacoes.forEach((g) => { g.id = novoId(g.id) })
+  })
+  db.presencas.forEach((p) => {
+    p.id = novoId(p.id)
+    p.turmaId = p.turmaId ? novoId(p.turmaId) : ''
+    p.alunoId = novoId(p.alunoId)
+  })
+  db.mensalidades.forEach((m) => {
+    m.id = novoId(m.id)
+    m.alunoId = novoId(m.alunoId)
+  })
+  db.exames.forEach((e) => {
+    const novoExameId = novoId(e.id)
+    e.id = novoExameId
+    e.alunoId = novoId(e.alunoId)
+    e.parcelasDetalhe.forEach((p) => {
+      p.id = novoId(p.id)
+      p.exameId = novoExameId
+    })
+  })
+  db.convocacoes.forEach((c) => {
+    c.id = novoId(c.id)
+    c.alunoId = novoId(c.alunoId)
+  })
+  return db
+}
+
+/** True quando o banco local não tem nenhum registro. */
+export const isDbVazio = (db: DB) =>
+  !db.turmas.length &&
+  !db.alunos.length &&
+  !db.professores.length &&
+  !db.presencas.length &&
+  !db.mensalidades.length &&
+  !db.exames.length &&
+  !db.convocacoes.length
+
+/** Mescla remoto no local sem apagar dados que só existem no local:
+ * por coleção, se o local está vazio usa o remoto; senão mantém o local
+ * e só acrescenta os registros remotos cujos ids não existem no local. */
+export function mergeDBs(local: DB, remoto: DB): DB {
+  const mesclar = <T extends { id: string }>(a: T[], b: T[]): T[] => {
+    if (!a.length) return b
+    const ids = new Set(a.map((x) => x.id))
+    return [...a, ...b.filter((x) => !ids.has(x.id))]
+  }
+  return {
+    turmas: mesclar(local.turmas, remoto.turmas),
+    alunos: mesclar(local.alunos, remoto.alunos),
+    professores: mesclar(local.professores, remoto.professores),
+    presencas: mesclar(local.presencas, remoto.presencas),
+    mensalidades: mesclar(local.mensalidades, remoto.mensalidades),
+    exames: mesclar(local.exames, remoto.exames),
+    convocacoes: mesclar(local.convocacoes, remoto.convocacoes),
+  }
+}
 
 export const hojeISO = () => new Date().toISOString().slice(0, 10)
 
@@ -160,19 +263,21 @@ export const fileToDataUrl = (file: File): Promise<string> =>
   })
 
 /**
- * Sincronização opcional com Supabase.
+ * Sincronização com Supabase (upload).
  * O app é local-first: tudo funciona em localStorage. Quando o Supabase
- * está configurado, esta função espelha as tabelas principais para o banco
- * (upsert por id). Se falhar (sem rede / RLS), o app continua local.
- * A restauração completa a partir do Supabase é feita em `syncFromSupabase`
- * na primeira carga, quando houver dados remotos e o local estiver vazio.
+ * está configurado, esta função espelha TODAS as tabelas para o banco
+ * (upsert por id). Antes só turmas/alunos/professores/mensalidades eram
+ * enviados — exames, parcelas, convocações e presenças nunca chegavam ao
+ * banco e sumiam ao trocar de aparelho. Se falhar (sem rede / RLS), o app
+ * continua local.
  */
 export async function syncToSupabase(db: DB) {
   if (!supabase) return
   try {
     const upsert = async (table: string, rows: unknown[]) => {
       if (!rows.length) return
-      await supabase.from(table).upsert(rows as never[])
+      const { error } = await supabase.from(table).upsert(rows as never[])
+      if (error) throw error
     }
     await upsert(
       'turmas',
@@ -207,6 +312,8 @@ export async function syncToSupabase(db: DB) {
         mensalidade_valor: a.mensalidadeValor,
         ativo: a.ativo,
         foto_data_url: a.fotoDataUrl ?? null,
+        cpf_imagem_data_url: a.cpfImagemDataUrl ?? null,
+        rg_imagem_data_url: a.rgImagemDataUrl ?? null,
         graduacoes: a.graduacoes,
         responsavel1: a.responsavel1,
         responsavel2: a.responsavel2,
@@ -240,7 +347,253 @@ export async function syncToSupabase(db: DB) {
         pago_em: m.pagoEm ?? null,
       })),
     )
-  } catch {
+    await upsert(
+      'presencas',
+      db.presencas.map((p) => ({
+        id: p.id,
+        turma_id: p.turmaId || null,
+        aluno_id: p.alunoId,
+        data: p.data,
+        presente: p.presente,
+      })),
+    )
+    await upsert(
+      'exames_faixa',
+      db.exames.map((e) => ({
+        id: e.id,
+        aluno_id: e.alunoId,
+        kyu: e.kyu,
+        faixa: e.faixa,
+        data_exame: e.dataExame,
+        valor_total: e.valorTotal,
+        parcelas: e.parcelas,
+        primeiro_vencimento: e.primeiroVencimento,
+      })),
+    )
+    await upsert(
+      'parcelas_exame',
+      db.exames.flatMap((e) =>
+        e.parcelasDetalhe.map((p) => ({
+          id: p.id,
+          exame_id: e.id,
+          numero: p.numero,
+          valor: p.valor,
+          vencimento: p.vencimento,
+          status: p.status,
+          pago_em: p.pagoEm ?? null,
+        })),
+      ),
+    )
+    await upsert(
+      'convocacoes',
+      db.convocacoes.map((c) => ({
+        id: c.id,
+        aluno_id: c.alunoId,
+        kyu: c.kyu,
+        faixa: c.faixa,
+        data: c.data,
+        horario: c.horario,
+        local: c.local,
+        observacoes: c.observacoes,
+        convite_enviado: c.conviteEnviado,
+        data_envio_convite: c.dataEnvioConvite || null,
+        status_confirmacao: c.statusConfirmacao,
+        info_confirmacao: c.infoConfirmacao,
+        data_confirmacao: c.dataConfirmacao || null,
+      })),
+    )
+    // Histórico de graduações dos alunos na tabela própria (além do jsonb
+    // guardado em alunos.graduacoes, que o download usa como prioridade).
+    await upsert(
+      'graduacoes',
+      db.alunos.flatMap((a) =>
+        (a.graduacoes ?? []).map((g) => ({
+          id: g.id,
+          aluno_id: a.id,
+          kyu: g.kyu,
+          faixa: g.faixa,
+          data: g.data,
+        })),
+      ),
+    )
+  } catch (e) {
     // Falha de sync não bloqueia o uso local.
+    console.warn('[ACMK] syncToSupabase falhou:', e)
+  }
+}
+
+type Row = Record<string, unknown>
+const str = (v: unknown, fb = '') => (typeof v === 'string' ? v : fb)
+const num = (v: unknown, fb = 0) => (typeof v === 'number' ? v : fb)
+const bool = (v: unknown, fb = false) => (typeof v === 'boolean' ? v : fb)
+const arr = <T>(v: unknown): T[] => (Array.isArray(v) ? (v as T[]) : [])
+
+/**
+ * Download do Supabase (a função que o comentário antigo prometia e não
+ * existia). Busca todas as tabelas, converte snake_case para o formato do
+ * app e devolve um DB completo — ou null se o Supabase não estiver
+ * configurado ou se a leitura falhar (nunca apaga o local nesse caso).
+ * Graduações: usa o jsonb de alunos/professores quando houver; senão usa
+ * as linhas da tabela graduacoes agrupadas por aluno.
+ */
+export async function syncFromSupabase(): Promise<DB | null> {
+  if (!supabase) return null
+  try {
+    const [turmas, alunos, professores, mensalidades, presencas, exames, parcelas, convocacoes, graduacoes] =
+      await Promise.all([
+        supabase.from('turmas').select('*'),
+        supabase.from('alunos').select('*'),
+        supabase.from('professores').select('*'),
+        supabase.from('mensalidades').select('*'),
+        supabase.from('presencas').select('*'),
+        supabase.from('exames_faixa').select('*'),
+        supabase.from('parcelas_exame').select('*'),
+        supabase.from('convocacoes').select('*'),
+        supabase.from('graduacoes').select('*'),
+      ])
+    for (const r of [turmas, alunos, professores, mensalidades, presencas, exames, parcelas, convocacoes, graduacoes]) {
+      if (r.error) throw r.error
+    }
+    const gradsPorAluno = new Map<string, Row[]>()
+    for (const g of (graduacoes.data ?? []) as Row[]) {
+      const k = str(g.aluno_id)
+      if (!gradsPorAluno.has(k)) gradsPorAluno.set(k, [])
+      gradsPorAluno.get(k)!.push(g)
+    }
+    const parcelasPorExame = new Map<string, Row[]>()
+    for (const p of (parcelas.data ?? []) as Row[]) {
+      const k = str(p.exame_id)
+      if (!parcelasPorExame.has(k)) parcelasPorExame.set(k, [])
+      parcelasPorExame.get(k)!.push(p)
+    }
+    const db: DB = {
+      turmas: ((turmas.data ?? []) as Row[]).map((t) => ({
+        id: str(t.id),
+        nome: str(t.nome),
+        dias: str(t.dias),
+        horarioInicio: str(t.horario_inicio),
+        horarioFim: str(t.horario_fim),
+        sensei: str(t.sensei),
+        capacidade: num(t.capacidade, 30),
+      })),
+      alunos: ((alunos.data ?? []) as Row[]).map((a) => {
+        const jsonb = arr(a.graduacoes)
+        const tabela = (gradsPorAluno.get(str(a.id)) ?? []).map((g) => ({
+          id: str(g.id),
+          kyu: str(g.kyu),
+          faixa: str(g.faixa) as never,
+          data: str(g.data),
+        }))
+        return {
+          id: str(a.id),
+          nome: str(a.nome),
+          dataNascimento: str(a.data_nascimento),
+          telefone: str(a.telefone),
+          whatsapp: str(a.whatsapp),
+          email: str(a.email),
+          endereco: str(a.endereco),
+          cidade: str(a.cidade),
+          cep: str(a.cep),
+          cpfNumero: str(a.cpf_numero),
+          rgNumero: str(a.rg_numero),
+          fotoDataUrl: (a.foto_data_url as string) || undefined,
+          cpfImagemDataUrl: (a.cpf_imagem_data_url as string) || undefined,
+          rgImagemDataUrl: (a.rg_imagem_data_url as string) || undefined,
+          turmaId: str(a.turma_id),
+          kyuAtual: str(a.kyu_atual, '8º Kyu'),
+          faixaAtual: str(a.faixa_atual, 'Branca') as never,
+          dataGraduacaoAtual: str(a.data_graduacao_atual),
+          graduacoes: (jsonb.length ? jsonb : tabela) as never,
+          responsavel1: (a.responsavel1 as never) ?? { nome: '', parentesco: '', telefone: '', whatsapp: '', email: '' },
+          responsavel2: (a.responsavel2 as never) ?? { nome: '', parentesco: '', telefone: '', whatsapp: '', email: '' },
+          mensalidadeValor: num(a.mensalidade_valor, 150),
+          ativo: bool(a.ativo, true),
+          criadoEm: str(a.created_at, hojeISO()),
+        }
+      }),
+      professores: ((professores.data ?? []) as Row[]).map((p) => ({
+        id: str(p.id),
+        nome: str(p.nome),
+        telefone: str(p.telefone),
+        whatsapp: str(p.whatsapp),
+        email: str(p.email),
+        kyuAtual: str(p.kyu_atual, '8º Kyu'),
+        faixaAtual: str(p.faixa_atual, 'Branca') as never,
+        dataGraduacaoAtual: str(p.data_graduacao_atual),
+        graduacoes: arr(p.graduacoes) as never,
+        papel: (str(p.papel, 'Professor') === 'Estagiário' ? 'Estagiário' : 'Professor') as never,
+        ativo: bool(p.ativo, true),
+        criadoEm: str(p.created_at, hojeISO()),
+      })),
+      presencas: ((presencas.data ?? []) as Row[]).map((p) => ({
+        id: str(p.id),
+        turmaId: str(p.turma_id),
+        alunoId: str(p.aluno_id),
+        data: str(p.data),
+        presente: bool(p.presente, true),
+      })),
+      mensalidades: ((mensalidades.data ?? []) as Row[]).map((m) => ({
+        id: str(m.id),
+        alunoId: str(m.aluno_id),
+        competencia: str(m.competencia),
+        valor: num(m.valor),
+        vencimento: str(m.vencimento),
+        status: str(m.status, 'pendente') as never,
+        pagoEm: (m.pago_em as string) || undefined,
+      })),
+      exames: ((exames.data ?? []) as Row[]).map((e) => ({
+        id: str(e.id),
+        alunoId: str(e.aluno_id),
+        kyu: str(e.kyu),
+        faixa: str(e.faixa) as never,
+        dataExame: str(e.data_exame),
+        valorTotal: num(e.valor_total),
+        parcelas: num(e.parcelas, 1),
+        primeiroVencimento: str(e.primeiro_vencimento),
+        parcelasDetalhe: ((parcelasPorExame.get(str(e.id)) ?? [])
+          .sort((x, y) => num(x.numero) - num(y.numero))
+          .map((p) => ({
+            id: str(p.id),
+            exameId: str(e.id),
+            numero: num(p.numero),
+            valor: num(p.valor),
+            vencimento: str(p.vencimento),
+            status: str(p.status, 'pendente') as never,
+            pagoEm: (p.pago_em as string) || undefined,
+          })) ) as never,
+        criadoEm: str(e.created_at, hojeISO()),
+      })),
+      convocacoes: ((convocacoes.data ?? []) as Row[]).map((c) => ({
+        id: str(c.id),
+        alunoId: str(c.aluno_id),
+        kyu: str(c.kyu),
+        faixa: str(c.faixa) as never,
+        data: str(c.data),
+        horario: str(c.horario),
+        local: str(c.local, 'Dojo ACMK'),
+        observacoes: str(c.observacoes),
+        conviteEnviado: bool(c.convite_enviado),
+        dataEnvioConvite: (c.data_envio_convite as string) || undefined,
+        statusConfirmacao: str(c.status_confirmacao, 'aguardando') as never,
+        infoConfirmacao: str(c.info_confirmacao),
+        dataConfirmacao: (c.data_confirmacao as string) || undefined,
+      })),
+    }
+    // Aplica as mesmas normalizações do local (kyu + ids).
+    normalizarIds(db)
+    db.alunos.forEach((a) => {
+      a.kyuAtual = normalizarKyu(a.kyuAtual, a.faixaAtual)
+      a.graduacoes = normalizarGraduacoes(a.graduacoes) as typeof a.graduacoes
+    })
+    db.professores.forEach((p) => {
+      p.kyuAtual = normalizarKyu(p.kyuAtual, p.faixaAtual)
+      p.graduacoes = normalizarGraduacoes(p.graduacoes) as typeof p.graduacoes
+    })
+    db.exames.forEach((e) => { e.kyu = normalizarKyu(e.kyu, e.faixa) })
+    db.convocacoes.forEach((c) => { c.kyu = normalizarKyu(c.kyu, c.faixa) })
+    return db
+  } catch (e) {
+    console.warn('[ACMK] syncFromSupabase falhou:', e)
+    return null
   }
 }

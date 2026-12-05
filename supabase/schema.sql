@@ -110,8 +110,12 @@ create table if not exists public.parcelas_exame (
   numero int not null,
   valor numeric(10,2) not null,
   vencimento date not null,
-  status text not null default 'pendente' check (status in ('pendente','pago','atrasado'))
+  status text not null default 'pendente' check (status in ('pendente','pago','atrasado')),
+  pago_em date
 );
+
+-- Parcela paga registra a data do pagamento (usada no "Recebido no mês").
+alter table public.parcelas_exame add column if not exists pago_em date;
 
 create table if not exists public.convocacoes (
   id uuid primary key default gen_random_uuid(),

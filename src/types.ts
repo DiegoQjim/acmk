@@ -139,6 +139,7 @@ export interface ParcelaExame {
   valor: number
   vencimento: string
   status: StatusPagamento
+  pagoEm?: string
 }
 
 export interface ExameFaixa {
