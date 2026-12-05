@@ -19,6 +19,14 @@ h1,h2,h3{color:var(--red-light);line-height:1.2}
 h2{font-size:22px;margin:0 0 14px;letter-spacing:-.3px}
 h3{font-size:16px;margin:20px 0 8px}
 
+/* Logo ACMK (enviada pelo Diego) — circular, com borda vermelha */
+.logo-login{width:120px;height:120px;object-fit:cover;border-radius:50%;border:3px solid var(--red);box-shadow:0 0 0 4px rgba(225,6,0,.25),0 10px 30px rgba(0,0,0,.6);display:block;margin:0 auto 12px}
+.topbar-brand{display:flex;align-items:center;gap:10px}
+.logo-topbar{width:38px;height:38px;object-fit:cover;border-radius:50%;border:2px solid var(--red);flex:none}
+.hero-top{display:flex;gap:32px;align-items:center;justify-content:space-between}
+.hero-text{flex:1;min-width:0}
+.logo-hero{flex:none;width:200px;height:200px;object-fit:cover;border-radius:50%;border:4px solid rgba(255,255,255,.25);box-shadow:0 0 0 6px rgba(225,6,0,.35),0 18px 40px rgba(0,0,0,.55)}
+
 /* Barra superior */
 .topbar{background:#000;color:#fff;padding:10px max(20px,calc((100vw - 1360px)/2));display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap;border-bottom:1px solid #222}
 .topbar strong{color:#fff;letter-spacing:.2px}.topbar strong span{color:var(--red-light)}
@@ -105,10 +113,13 @@ li{margin:4px 0}
   .stats-bar{grid-template-columns:repeat(4,1fr)}
   .faixa-grid{grid-template-columns:repeat(3,1fr)}
   .home-grid{grid-template-columns:1fr}
+  .logo-hero{width:150px;height:150px}
 }
 @media(max-width:640px){
   .hero{padding:36px 16px 28px}
   .hero h1{font-size:38px}
+  .hero-top{align-items:flex-start;gap:16px}
+  .logo-hero{width:96px;height:96px;border-width:3px}
   .hero-search{max-width:100%}
   .container{padding:18px 14px 32px}
   .stats-bar{grid-template-columns:repeat(2,1fr)}

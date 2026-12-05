@@ -187,6 +187,7 @@ export default function App() {
   if (isSupabaseConfigured && !supaUser) {
     return (
       <div className="container"><div className="card" style={{ maxWidth: 480, margin: '40px auto' }}>
+        <img src="/logo-acmk.jpg" className="logo-login" alt="Logo ACMK" />
         <h1>ACMK</h1><p><strong>Associação Corpo e Mente de Karatê</strong></p>
         <p>Entrar com e-mail e senha de administrador. Somente os 3 administradores cadastrados têm acesso.</p>
         <label>E-mail</label>
@@ -208,6 +209,7 @@ export default function App() {
   if (!isSupabaseConfigured && !user) {
     return (
       <div className="container"><div className="card" style={{ maxWidth: 520, margin: '40px auto' }}>
+        <img src="/logo-acmk.jpg" className="logo-login" alt="Logo ACMK" />
         <h1>ACMK</h1><p><strong>Associação Corpo e Mente de Karatê</strong></p>
         <div className="banner">Modo local (sem Supabase configurado). Os dados ficam neste navegador. Para uso por 3 administradores em vários aparelhos, configure o Supabase conforme o README.</div>
         <label>Quem está usando? (modo local, sem senha)</label>
@@ -223,7 +225,7 @@ export default function App() {
   return (
     <div>
       <div className="topbar">
-        <strong>ACMK <span>— Associação Corpo e Mente de Karatê</span></strong>
+        <span className="topbar-brand"><img src="/logo-acmk.jpg" className="logo-topbar" alt="Logo ACMK" /><strong>ACMK <span>— Associação Corpo e Mente de Karatê</span></strong></span>
         <span style={{ fontSize: 13 }}>{usuarioAtual} · Administrador · <button className="btn small ghost" onClick={async () => {
           if (supabase) await supabase.auth.signOut()
           localStorage.removeItem('acmk-user'); setUser(''); setSupaUser('')
@@ -232,6 +234,8 @@ export default function App() {
 
       <div className="hero">
         <div className="hero-inner">
+        <div className="hero-top">
+        <div className="hero-text">
         <p className="hero-eyebrow">ACMK — ASSOCIAÇÃO CORPO E MENTE DE KARATÊ</p>
         <h1>Alunos <span>e turmas</span></h1>
         <p className="hero-sub">Busque um aluno por nome, responsável, WhatsApp, CPF ou RG.</p>
@@ -248,6 +252,9 @@ export default function App() {
               ))}
             </div>
           )}
+        </div>
+        </div>
+        <img src="/logo-acmk.jpg" className="logo-hero" alt="Logo ACMK — Associação Corpo e Mente de Karatê" />
         </div>
         <div className="grid stats-bar">
           <div className="stat"><span>Alunos ativos</span><b>{alunosAtivos.length}</b></div>
