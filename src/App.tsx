@@ -5,6 +5,7 @@ import {
   faixaDeKyu,
   type Aluno,
   type Campeonato,
+  type ContaDiversa,
   type Convocacao,
   type DB,
   type EtapaCampeonato,
@@ -312,7 +313,7 @@ export default function App() {
         {tab === 'alunos' && <AlunosTab db={db} update={update} filtrados={alunosFiltrados} abrirAlunoId={abrirAlunoId} onAbrirAluno={() => setAbrirAlunoId(null)} />}
         {tab === 'professores' && <ProfessoresTab db={db} update={update} />}
         {tab === 'presenca' && <PresencaTab db={db} update={update} />}
-        {tab === 'pagamentos' && <PagamentosTab db={db} update={update} />}
+        {tab === 'pagamentos' && <PagamentosTab db={db} update={update} recebidoMes={recebidoMes} aReceber={aReceber} />}
         {tab === 'convocacoes' && <ConvocacoesTab db={db} update={update} />}
         {tab === 'campeonatos' && <CampeonatosTab db={db} update={update} />}
       </div>
@@ -477,6 +478,7 @@ function AlunosTab({ db, update, filtrados, abrirAlunoId, onAbrirAluno }: { db: 
   // Alunos inativos NÃO somem da lista: ficam visíveis com o selo "Inativo".
   // O filtro padrão é "Todos"; "Ativos"/"Inativos" só restringem a exibição.
   const [filtroStatus, setFiltroStatus] = useState<'todos' | 'ativos' | 'inativos'>('todos')
+  const [imprimir, setImprimir] = useState(false)
   const totalAtivos = db.alunos.filter((a) => a.ativo).length
   const totalInativos = db.alunos.length - totalAtivos
   const lista = filtrados.filter((a) => filtroStatus === 'todos' || (filtroStatus === 'ativos' ? a.ativo : !a.ativo))
@@ -498,7 +500,10 @@ function AlunosTab({ db, update, filtrados, abrirAlunoId, onAbrirAluno }: { db: 
       <AniversariantesCard db={db} />
       <div className="card"><div className="row" style={{ justifyContent: 'space-between' }}>
         <h2>Alunos ({lista.length})</h2>
-        <button className="btn" onClick={() => { setDetalhe(null); setForm(emptyAluno()) }}>+ Adicionar aluno</button>
+        <div className="row">
+          <button className="btn dark" onClick={() => setImprimir(true)}>Imprimir relatório de alunos</button>
+          <button className="btn" onClick={() => { setDetalhe(null); setForm(emptyAluno()) }}>+ Adicionar aluno</button>
+        </div>
       </div>
       <div className="row" style={{ marginBottom: 12 }}>
         <label style={{ margin: 0 }}>Mostrar</label>
@@ -527,6 +532,27 @@ function AlunosTab({ db, update, filtrados, abrirAlunoId, onAbrirAluno }: { db: 
       ))}</tbody></table>
       {!lista.length && <p>{filtroStatus === 'inativos' ? 'Nenhum aluno inativo.' : 'Nenhum aluno encontrado. Use a busca no topo ou cadastre o primeiro aluno.'}</p>}
       </div>
+
+      {imprimir && (
+        <AreaImpressao onDepois={() => setImprimir(false)}>
+          <CabecalhoImpressao titulo="Relatório de alunos" linhas={[
+            `Total: ${lista.length} ${lista.length === 1 ? 'aluno' : 'alunos'} · Ativos: ${lista.filter((a) => a.ativo).length} · Inativos: ${lista.filter((a) => !a.ativo).length}`,
+            filtroStatus !== 'todos' ? `Filtro: ${filtroStatus === 'ativos' ? 'somente ativos' : 'somente inativos'}` : 'Filtro: todos os alunos',
+          ]} />
+          <table><thead><tr><th>Nome</th><th>Faixa</th><th>Turma</th><th>Telefone / WhatsApp</th><th>Nascimento</th><th>Status</th></tr></thead>
+          <tbody>{[...lista].sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR')).map((a) => (
+            <tr key={a.id}>
+              <td>{a.nome}</td>
+              <td>{a.kyuAtual} · {a.faixaAtual}</td>
+              <td>{db.turmas.find((t) => t.id === a.turmaId)?.nome || '—'}</td>
+              <td>{a.whatsapp || a.telefone || '—'}</td>
+              <td>{a.dataNascimento ? dataBR(a.dataNascimento) : '—'}</td>
+              <td>{a.ativo ? 'Ativo' : 'Inativo'}</td>
+            </tr>
+          ))}</tbody></table>
+          {!lista.length && <p>Nenhum aluno nesta lista.</p>}
+        </AreaImpressao>
+      )}
 
       {detalhe && (
         <div className="card"><h2>Ficha do aluno</h2>
@@ -637,13 +663,16 @@ function PresencaTab({ db, update }: { db: DB; update: (fn: (d: DB) => DB) => vo
   const [turmaId, setTurmaId] = useState(db.turmas[0]?.id ?? '')
   const [data, setData] = useState(hojeISO())
   const [marcados, setMarcados] = useState<Record<string, boolean>>({})
+  const [imprimir, setImprimir] = useState(false)
   const alunos = db.alunos.filter((a) => a.turmaId === turmaId && a.ativo)
+  const turma = db.turmas.find((t) => t.id === turmaId)
   useEffect(() => {
     const m: Record<string, boolean> = {}
     db.presencas.filter((p) => p.turmaId === turmaId && p.data === data).forEach((p) => { m[p.alunoId] = p.presente })
     setMarcados(m)
   }, [turmaId, data, db])
   return (
+    <div>
     <div className="card"><h2>Presença</h2>
       <label>Turma</label><select value={turmaId} onChange={(e) => setTurmaId(e.target.value)}>{db.turmas.map((t) => <option key={t.id} value={t.id}>{t.nome}</option>)}</select>
       <label>Data</label><input type="date" value={data} onChange={(e) => setData(e.target.value)} />
@@ -653,7 +682,8 @@ function PresencaTab({ db, update }: { db: DB; update: (fn: (d: DB) => DB) => vo
           <input type="checkbox" style={{ width: 'auto' }} checked={!!marcados[a.id]} onChange={(e) => setMarcados({ ...marcados, [a.id]: e.target.checked })} /> {a.nome} — {a.kyuAtual} · {a.faixaAtual}
         </label>
       ))}
-      <button className="btn" style={{ marginTop: 12 }} onClick={() => {
+      <div className="row" style={{ marginTop: 12 }}>
+      <button className="btn" onClick={() => {
         update((d) => {
           d.presencas = d.presencas.filter((p) => !(p.turmaId === turmaId && p.data === data))
           alunos.forEach((a) => d.presencas.push({ id: uid(), turmaId, data, alunoId: a.id, presente: !!marcados[a.id] }))
@@ -661,11 +691,36 @@ function PresencaTab({ db, update }: { db: DB; update: (fn: (d: DB) => DB) => vo
         })
         alert('Chamada salva.')
       }}>Salvar chamada</button>
+      <button className="btn dark" onClick={() => setImprimir(true)}>Imprimir ficha de presença</button>
+      </div>
+    </div>
+
+    {imprimir && (
+      <AreaImpressao onDepois={() => setImprimir(false)}>
+        <CabecalhoImpressao titulo="Ficha de presença" linhas={[
+          `Turma: ${turma?.nome || '—'} · Data: ${dataBR(data)}`,
+          `Sensei: ${turma?.sensei || '—'} · Horário: ${turma ? `${turma.horarioInicio}–${turma.horarioFim}` : '—'}`,
+        ]} />
+        <table><thead><tr><th>Nº</th><th>Nome</th><th>Faixa</th><th>Presente</th><th>Ausente</th><th>Assinatura</th></tr></thead>
+        <tbody>{[...alunos].sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR')).map((a, i) => (
+          <tr key={a.id}>
+            <td>{i + 1}</td>
+            <td>{a.nome}</td>
+            <td>{a.kyuAtual} · {a.faixaAtual}</td>
+            <td>☐</td>
+            <td>☐</td>
+            <td className="print-assinatura"></td>
+          </tr>
+        ))}</tbody></table>
+        {!alunos.length && <p>Nenhum aluno ativo nesta turma.</p>}
+        {alunos.length > 0 && <p style={{ marginTop: 24 }}>Assinatura do sensei: ________________________________________</p>}
+      </AreaImpressao>
+    )}
     </div>
   )
 }
 
-function PagamentosTab({ db, update }: { db: DB; update: (fn: (d: DB) => DB) => void }) {
+function PagamentosTab({ db, update, recebidoMes, aReceber }: { db: DB; update: (fn: (d: DB) => DB) => void; recebidoMes: number; aReceber: number }) {
   const [competencia, setCompetencia] = useState(new Date().toISOString().slice(0, 7))
   const [exAluno, setExAluno] = useState(db.alunos.find((a) => a.ativo)?.id ?? '')
   const [exKyu, setExKyu] = useState('6º Kyu')
@@ -673,6 +728,49 @@ function PagamentosTab({ db, update }: { db: DB; update: (fn: (d: DB) => DB) => 
   const [exParcelas, setExParcelas] = useState(3)
   const [exPrimeiro, setExPrimeiro] = useState(hojeISO())
   const [exData, setExData] = useState(hojeISO())
+  // Contas diversas: receitas e despesas fora de mensalidade e exame.
+  const [cdDescricao, setCdDescricao] = useState('')
+  const [cdTipo, setCdTipo] = useState<ContaDiversa['tipo']>('despesa')
+  const [cdValor, setCdValor] = useState(0)
+  const [cdVencimento, setCdVencimento] = useState(hojeISO())
+  const [cdStatus, setCdStatus] = useState<ContaDiversa['status']>('pendente')
+  const [cdObs, setCdObs] = useState('')
+  const [cdEditando, setCdEditando] = useState<string | null>(null)
+  const mesAtual = hojeISO().slice(0, 7)
+  // Só o que foi PAGO no mês atual, pela data do pagamento — mesmo critério
+  // do "Recebido no mês" (mensalidades + exames).
+  const receitasDiversasMes = db.contasDiversas
+    .filter((c) => c.tipo === 'receita' && c.status === 'pago' && c.pagoEm?.slice(0, 7) === mesAtual)
+    .reduce((s, c) => s + c.valor, 0)
+  const despesasMes = db.contasDiversas
+    .filter((c) => c.tipo === 'despesa' && c.status === 'pago' && c.pagoEm?.slice(0, 7) === mesAtual)
+    .reduce((s, c) => s + c.valor, 0)
+  const saldoMes = (recebidoMes + receitasDiversasMes) - despesasMes
+  const aReceberDiversas = db.contasDiversas
+    .filter((c) => c.tipo === 'receita' && c.status !== 'pago')
+    .reduce((s, c) => s + c.valor, 0)
+  const aPagarDiversas = db.contasDiversas
+    .filter((c) => c.tipo === 'despesa' && c.status !== 'pago')
+    .reduce((s, c) => s + c.valor, 0)
+  const contasOrdenadas = [...db.contasDiversas].sort((a, b) =>
+    a.vencimento.localeCompare(b.vencimento) || a.descricao.localeCompare(b.descricao, 'pt-BR'),
+  )
+  const salvarConta = () => {
+    if (!cdDescricao.trim()) return alert('Informe a descrição da conta.')
+    if (!cdValor || cdValor <= 0) return alert('Informe o valor da conta.')
+    const conta: ContaDiversa = {
+      id: cdEditando ?? uid(), descricao: cdDescricao.trim(), tipo: cdTipo, valor: cdValor,
+      vencimento: cdVencimento, status: cdStatus,
+      pagoEm: cdStatus === 'pago' ? hojeISO() : undefined,
+      observacao: cdObs.trim() || undefined,
+    }
+    update((d) => {
+      const i = d.contasDiversas.findIndex((c) => c.id === conta.id)
+      if (i >= 0) d.contasDiversas[i] = conta; else d.contasDiversas.push(conta)
+      return d
+    })
+    setCdDescricao(''); setCdValor(0); setCdObs(''); setCdStatus('pendente'); setCdEditando(null)
+  }
   const mens = db.mensalidades.filter((m) => m.competencia === competencia)
   const alunoDe = (id: string) => db.alunos.find((a) => a.id === id)
   const contato = (a?: { whatsapp: string; responsavel1: Responsavel }) => a?.responsavel1.whatsapp || a?.whatsapp || ''
@@ -685,6 +783,16 @@ function PagamentosTab({ db, update }: { db: DB; update: (fn: (d: DB) => DB) => 
   })
   return (
     <div>
+      <div className="card"><h2>Resumo do mês</h2>
+        <div className="grid stats-bar" style={{ marginTop: 0 }}>
+          <div className="stat stat-money"><span>Recebido no mês</span><b>{formatarBRL(recebidoMes)}</b><span className="stat-sub">mensalidades + exames pagos no mês</span></div>
+          <div className="stat stat-money"><span>Receitas diversas no mês</span><b>{formatarBRL(receitasDiversasMes)}</b></div>
+          <div className="stat stat-money"><span>Despesas no mês</span><b>{formatarBRL(despesasMes)}</b></div>
+          <div className="stat stat-money"><span>Saldo do mês</span><b>{formatarBRL(saldoMes)}</b><span className="stat-sub">recebido + receitas diversas − despesas</span></div>
+        </div>
+        <p style={{ marginTop: 12 }}>A receber (mensalidades + exames): <strong>{formatarBRL(aReceber)}</strong> · A receber (diversas): <strong>{formatarBRL(aReceberDiversas)}</strong> · A pagar (diversas): <strong>{formatarBRL(aPagarDiversas)}</strong></p>
+      </div>
+
       <div className="card"><h2>Mensalidades</h2>
         <label>Competência</label><input type="month" value={competencia} onChange={(e) => setCompetencia(e.target.value)} />
         <button className="btn" onClick={() => {
@@ -742,6 +850,48 @@ function PagamentosTab({ db, update }: { db: DB; update: (fn: (d: DB) => DB) => 
                 <a className="btn small" target="_blank" rel="noreferrer" href={waLink(contato(a), `Olá! ACMK: parcela ${p.numero} do exame de faixa de ${a?.nome} (${formatarBRL(p.valor)}, vencimento ${p.vencimento}).`)}>Cobrar no WhatsApp</a>
               </li>))}</ul>
           </div>) })}
+      </div>
+
+      <div className="card"><h2>Contas diversas</h2>
+        <p>Receitas e despesas fora da mensalidade e do exame de faixa — ex.: venda de kimono, aluguel do dojo, material, evento.</p>
+        <label>Descrição</label><input value={cdDescricao} onChange={(e) => setCdDescricao(e.target.value)} placeholder="Ex.: Venda de kimono, Aluguel do dojo" />
+        <div className="row">
+          <div style={{ flex: 1 }}><label>Tipo</label>
+            <select value={cdTipo} onChange={(e) => setCdTipo(e.target.value as ContaDiversa['tipo'])}>
+              <option value="receita">Receita</option>
+              <option value="despesa">Despesa</option>
+            </select>
+          </div>
+          <div style={{ flex: 1 }}><label>Valor (R$)</label><input type="number" value={cdValor} onChange={(e) => setCdValor(Number(e.target.value))} /></div>
+          <div style={{ flex: 1 }}><label>Vencimento</label><input type="date" value={cdVencimento} onChange={(e) => setCdVencimento(e.target.value)} /></div>
+          <div style={{ flex: 1 }}><label>Status</label>
+            <select value={cdStatus} onChange={(e) => setCdStatus(e.target.value as ContaDiversa['status'])}>
+              <option value="pendente">Pendente</option>
+              <option value="pago">Pago</option>
+            </select>
+          </div>
+        </div>
+        <label>Observação (opcional)</label><input value={cdObs} onChange={(e) => setCdObs(e.target.value)} />
+        <div className="row" style={{ marginTop: 12 }}>
+          <button className="btn" onClick={salvarConta}>{cdEditando ? 'Salvar alterações' : '+ Adicionar conta'}</button>
+          {cdEditando && <button className="btn ghost" onClick={() => { setCdEditando(null); setCdDescricao(''); setCdValor(0); setCdObs(''); setCdStatus('pendente') }}>Cancelar edição</button>}
+        </div>
+        <table style={{ marginTop: 16 }}><thead><tr><th>Descrição</th><th>Tipo</th><th>Valor</th><th>Vencimento</th><th>Status</th><th></th></tr></thead>
+        <tbody>{contasOrdenadas.map((c) => (
+          <tr key={c.id}>
+            <td>{c.descricao}{c.observacao ? <><br /><span style={{ fontSize: 13, color: '#aaa' }}>{c.observacao}</span></> : ''}</td>
+            <td><span className={`badge ${c.tipo === 'receita' ? 'pago' : 'pendente'}`}>{c.tipo === 'receita' ? 'Receita' : 'Despesa'}</span></td>
+            <td>{formatarBRL(c.valor)}</td>
+            <td>{dataBR(c.vencimento)}{c.pagoEm ? <><br /><span style={{ fontSize: 13, color: '#aaa' }}>pago em {dataBR(c.pagoEm)}</span></> : ''}</td>
+            <td><span className={`badge ${c.status}`}>{c.status}</span></td>
+            <td><div className="row">
+              {c.status !== 'pago' && <button className="btn small green" onClick={() => update((d) => { const x = d.contasDiversas.find((y) => y.id === c.id); if (x) { x.status = 'pago'; x.pagoEm = hojeISO() } return d })}>Marcar pago</button>}
+              <button className="btn small dark" onClick={() => { setCdEditando(c.id); setCdDescricao(c.descricao); setCdTipo(c.tipo); setCdValor(c.valor); setCdVencimento(c.vencimento); setCdStatus(c.status); setCdObs(c.observacao ?? '') }}>Editar</button>
+              <button className="btn small ghost" onClick={() => { if (confirm(`Excluir "${c.descricao}"?`)) update((d) => { d.contasDiversas = d.contasDiversas.filter((y) => y.id !== c.id); return d }) }}>Excluir</button>
+            </div></td>
+          </tr>
+        ))}</tbody></table>
+        {!contasOrdenadas.length && <p>Nenhuma conta diversa lançada ainda.</p>}
       </div>
     </div>
   )
@@ -819,6 +969,57 @@ function ConvocacoesTab({ db, update }: { db: DB; update: (fn: (d: DB) => DB) =>
 /** Colocação formatada: 1 = "1º lugar", 2 = "2º lugar", ... */
 const formatarColocacao = (n: number) => `${n}º lugar`
 
+/** Data YYYY-MM-DD para DD/MM/AAAA (impressões). */
+const dataBR = (iso: string) => {
+  if (!iso) return '—'
+  const [a, m, d] = iso.split('-')
+  return d && m && a ? `${d}/${m}/${a}` : iso
+}
+
+/** Cabeçalho padrão das impressões: escola, título, linhas e data. */
+function CabecalhoImpressao({ titulo, linhas }: { titulo: string; linhas: string[] }) {
+  return (
+    <div className="print-header">
+      <h1>ACMK — Associação Corpo e Mente de Karatê</h1>
+      <h2>{titulo}</h2>
+      {linhas.map((l) => <p key={l}>{l}</p>)}
+      <p>Impresso em {dataBR(hojeISO())}</p>
+    </div>
+  )
+}
+
+/** Área de impressão: fica escondida na tela (CSS .print-area) e é a única
+ * coisa que sai na impressão; ao montar, abre o diálogo de impressão e,
+ * quando ele fecha, limpa o conteúdo. */
+function AreaImpressao({ children, onDepois }: { children: React.ReactNode; onDepois: () => void }) {
+  useEffect(() => {
+    const t = setTimeout(() => window.print(), 100)
+    const limpar = () => onDepois()
+    window.addEventListener('afterprint', limpar)
+    return () => { clearTimeout(t); window.removeEventListener('afterprint', limpar) }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+  return <div className="print-area">{children}</div>
+}
+
+/** Ranking de medalhas de um campeonato: atletas ordenados por ouro,
+ * depois prata, depois bronze. Reaproveitado na impressão do ranking. */
+function rankingCampeonato(db: DB, campeonatoId: string) {
+  const etapaIds = new Set(db.etapasCampeonato.filter((e) => e.campeonatoId === campeonatoId).map((e) => e.id))
+  const mapa = new Map<string, { ouro: number; prata: number; bronze: number; total: number }>()
+  for (const r of db.resultadosCampeonato.filter((x) => etapaIds.has(x.etapaId))) {
+    const m = mapa.get(r.alunoId) ?? { ouro: 0, prata: 0, bronze: 0, total: 0 }
+    if (r.colocacao === 1) m.ouro++
+    else if (r.colocacao === 2) m.prata++
+    else if (r.colocacao === 3) m.bronze++
+    if (r.colocacao <= 3) m.total++
+    mapa.set(r.alunoId, m)
+  }
+  return [...mapa.entries()]
+    .map(([alunoId, m]) => ({ alunoId, ...m }))
+    .sort((a, b) => b.ouro - a.ouro || b.prata - a.prata || b.bronze - a.bronze || b.total - a.total)
+}
+
 /** Campeonatos (Estadual e Brasileiro): cada um é de um ano e tem até
  * 6 etapas. Em cada etapa, registra-se a colocação de cada atleta numa
  * categoria digitada livremente (ex.: "Kata Júnior", "Kumite -60kg"). */
@@ -828,6 +1029,7 @@ function CampeonatosTab({ db, update }: { db: DB; update: (fn: (d: DB) => DB) =>
   const [ano, setAno] = useState(anoAtual)
   const [etapaForm, setEtapaForm] = useState<EtapaCampeonato | null>(null)
   const [resForm, setResForm] = useState<{ etapaId: string; id: string; alunoId: string; categoria: string; colocacao: number } | null>(null)
+  const [imprimir, setImprimir] = useState(false)
 
   const campeonato = db.campeonatos.find((c) => c.tipo === tipo && c.ano === ano)
   const etapas = (campeonato ? db.etapasCampeonato.filter((e) => e.campeonatoId === campeonato.id) : [])
@@ -1057,7 +1259,10 @@ function CampeonatosTab({ db, update }: { db: DB; update: (fn: (d: DB) => DB) =>
       )}
 
       {campeonato && (
-        <div className="card"><h2>Resumo por atleta — Campeonato {tipo} {ano}</h2>
+        <div className="card"><div className="row" style={{ justifyContent: 'space-between' }}>
+          <h2>Resumo por atleta — Campeonato {tipo} {ano}</h2>
+          <button className="btn dark" onClick={() => setImprimir(true)}>Imprimir ranking</button>
+        </div>
           {!resumoPorAtleta.length && <p>Nenhuma colocação registrada neste campeonato ainda.</p>}
           {!!resumoPorAtleta.length && (
           <table><thead><tr><th>Atleta</th><th>Ouro (1º lugar)</th><th>Prata (2º lugar)</th><th>Bronze (3º lugar)</th><th>Total de medalhas</th><th>Melhor colocação</th><th>Colocações</th></tr></thead>
@@ -1097,6 +1302,37 @@ function CampeonatosTab({ db, update }: { db: DB; update: (fn: (d: DB) => DB) =>
             </li>
           ))}</ul>
         </div>
+      )}
+
+      {imprimir && (
+        <AreaImpressao onDepois={() => setImprimir(false)}>
+          <CabecalhoImpressao titulo={`Ranking dos campeonatos — ${ano}`} linhas={[
+            'Atletas ordenados por ouro, depois prata, depois bronze.',
+          ]} />
+          {(['Estadual', 'Brasileiro'] as TipoCampeonato[]).map((t) => {
+            const camp = db.campeonatos.find((c) => c.tipo === t && c.ano === ano)
+            const ranking = camp ? rankingCampeonato(db, camp.id) : []
+            return (
+              <div key={t}>
+                <h2>Campeonato {t} {ano}</h2>
+                {!ranking.length && <p>Sem colocações registradas neste campeonato.</p>}
+                {!!ranking.length && (
+                  <table><thead><tr><th>Posição</th><th>Atleta</th><th>Ouro</th><th>Prata</th><th>Bronze</th><th>Total</th></tr></thead>
+                  <tbody>{ranking.map((r, i) => (
+                    <tr key={r.alunoId}>
+                      <td>{i + 1}º</td>
+                      <td>{alunoDe(r.alunoId)?.nome || '—'}</td>
+                      <td>{r.ouro}</td>
+                      <td>{r.prata}</td>
+                      <td>{r.bronze}</td>
+                      <td><strong>{r.total}</strong></td>
+                    </tr>
+                  ))}</tbody></table>
+                )}
+              </div>
+            )
+          })}
+        </AreaImpressao>
       )}
     </div>
   )

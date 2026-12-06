@@ -26,6 +26,7 @@ export const emptyDB: DB = {
   campeonatos: [],
   etapasCampeonato: [],
   resultadosCampeonato: [],
+  contasDiversas: [],
 }
 
 /**
@@ -142,7 +143,7 @@ function normalizarIds(db: DB): DB {
     if (!mapa.has(id)) mapa.set(id, uid())
     return mapa.get(id)!
   }
-  if (mapa.size === 0 && [...db.turmas, ...db.alunos, ...db.professores, ...db.presencas, ...db.mensalidades, ...db.exames, ...db.convocacoes, ...db.campeonatos, ...db.etapasCampeonato, ...db.resultadosCampeonato].every((r) => isUuid(r.id))) {
+  if (mapa.size === 0 && [...db.turmas, ...db.alunos, ...db.professores, ...db.presencas, ...db.mensalidades, ...db.exames, ...db.convocacoes, ...db.campeonatos, ...db.etapasCampeonato, ...db.resultadosCampeonato, ...db.contasDiversas].every((r) => isUuid(r.id))) {
     // Caminho rápido: já está tudo em UUID; ainda assim normaliza parcelas.
     db.exames.forEach((e) => {
       e.parcelasDetalhe.forEach((p) => {
@@ -194,6 +195,7 @@ function normalizarIds(db: DB): DB {
     r.etapaId = novoId(r.etapaId)
     r.alunoId = novoId(r.alunoId)
   })
+  db.contasDiversas.forEach((c) => { c.id = novoId(c.id) })
   return db
 }
 
@@ -208,7 +210,8 @@ export const isDbVazio = (db: DB) =>
   !db.convocacoes.length &&
   !db.campeonatos.length &&
   !db.etapasCampeonato.length &&
-  !db.resultadosCampeonato.length
+  !db.resultadosCampeonato.length &&
+  !db.contasDiversas.length
 
 /** Mescla remoto no local sem apagar dados que só existem no local:
  * por coleção, se o local está vazio usa o remoto; senão mantém o local
@@ -230,6 +233,7 @@ export function mergeDBs(local: DB, remoto: DB): DB {
     campeonatos: mesclar(local.campeonatos, remoto.campeonatos),
     etapasCampeonato: mesclar(local.etapasCampeonato, remoto.etapasCampeonato),
     resultadosCampeonato: mesclar(local.resultadosCampeonato, remoto.resultadosCampeonato),
+    contasDiversas: mesclar(local.contasDiversas, remoto.contasDiversas),
   }
 }
 
@@ -453,6 +457,21 @@ export async function syncToSupabase(db: DB) {
         colocacao: r.colocacao,
       })),
     )
+    // Contas diversas do Financeiro (receitas e despesas fora de
+    // mensalidade e exame de faixa).
+    await upsert(
+      'contas_diversas',
+      db.contasDiversas.map((c) => ({
+        id: c.id,
+        descricao: c.descricao,
+        tipo: c.tipo,
+        valor: c.valor,
+        vencimento: c.vencimento,
+        status: c.status,
+        pago_em: c.pagoEm ?? null,
+        observacao: c.observacao ?? '',
+      })),
+    )
     // Histórico de graduações dos alunos na tabela própria (além do jsonb
     // guardado em alunos.graduacoes, que o download usa como prioridade).
     await upsert(
@@ -490,7 +509,7 @@ const arr = <T>(v: unknown): T[] => (Array.isArray(v) ? (v as T[]) : [])
 export async function syncFromSupabase(): Promise<DB | null> {
   if (!supabase) return null
   try {
-    const [turmas, alunos, professores, mensalidades, presencas, exames, parcelas, convocacoes, graduacoes, campeonatos, etapasCampeonato, resultadosCampeonato] =
+    const [turmas, alunos, professores, mensalidades, presencas, exames, parcelas, convocacoes, graduacoes, campeonatos, etapasCampeonato, resultadosCampeonato, contasDiversas] =
       await Promise.all([
         supabase.from('turmas').select('*'),
         supabase.from('alunos').select('*'),
@@ -504,8 +523,9 @@ export async function syncFromSupabase(): Promise<DB | null> {
         supabase.from('campeonatos').select('*'),
         supabase.from('etapas_campeonato').select('*'),
         supabase.from('resultados_campeonato').select('*'),
+        supabase.from('contas_diversas').select('*'),
       ])
-    for (const r of [turmas, alunos, professores, mensalidades, presencas, exames, parcelas, convocacoes, graduacoes, campeonatos, etapasCampeonato, resultadosCampeonato]) {
+    for (const r of [turmas, alunos, professores, mensalidades, presencas, exames, parcelas, convocacoes, graduacoes, campeonatos, etapasCampeonato, resultadosCampeonato, contasDiversas]) {
       if (r.error) throw r.error
     }
     const gradsPorAluno = new Map<string, Row[]>()
@@ -656,6 +676,16 @@ export async function syncFromSupabase(): Promise<DB | null> {
         categoria: str(r.categoria),
         colocacao: num(r.colocacao, 1),
         criadoEm: str(r.created_at, hojeISO()),
+      })),
+      contasDiversas: ((contasDiversas.data ?? []) as Row[]).map((c) => ({
+        id: str(c.id),
+        descricao: str(c.descricao),
+        tipo: (str(c.tipo, 'despesa') === 'receita' ? 'receita' : 'despesa') as never,
+        valor: num(c.valor),
+        vencimento: str(c.vencimento),
+        status: (str(c.status, 'pendente') === 'pago' ? 'pago' : 'pendente') as never,
+        pagoEm: (c.pago_em as string) || undefined,
+        observacao: str(c.observacao) || undefined,
       })),
     }
     // Aplica as mesmas normalizações do local (kyu + ids).

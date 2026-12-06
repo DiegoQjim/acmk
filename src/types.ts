@@ -142,6 +142,22 @@ export interface ParcelaExame {
   pagoEm?: string
 }
 
+/** Conta diversa do Financeiro: receita ou despesa fora da mensalidade
+ * e do exame de faixa (ex.: venda de kimono, aluguel do dojo, material). */
+export type TipoContaDiversa = 'receita' | 'despesa'
+export type StatusContaDiversa = 'pendente' | 'pago'
+
+export interface ContaDiversa {
+  id: string
+  descricao: string
+  tipo: TipoContaDiversa
+  valor: number
+  vencimento: string // YYYY-MM-DD
+  status: StatusContaDiversa
+  pagoEm?: string
+  observacao?: string
+}
+
 export interface ExameFaixa {
   id: string
   alunoId: string
@@ -186,6 +202,7 @@ export interface DB {
   campeonatos: Campeonato[]
   etapasCampeonato: EtapaCampeonato[]
   resultadosCampeonato: ResultadoCampeonato[]
+  contasDiversas: ContaDiversa[]
 }
 
 /** Campeonatos que a escola disputa no ano: Estadual e Brasileiro.
