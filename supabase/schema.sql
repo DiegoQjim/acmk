@@ -392,3 +392,16 @@ update public.professores p set graduacoes = (
 -- O app só deixa entrar quem estiver nesta lista (ADMIN_EMAILS em src/types.ts).
 -- Para remover um administrador no futuro: apague o usuário em Authentication
 -- e retire o e-mail da lista ADMIN_EMAILS, depois faça novo deploy.
+
+-- ============ GRANTs — PERMISSÕES DA API (PostgREST) ============
+-- Sem estes GRANTs o PostgREST devolve 403 em todas as tabelas, mesmo
+-- com as políticas RLS existindo: o RLS só é avaliado depois que o papel
+-- tem permissão de tabela. Foi exatamente o que aconteceu no projeto
+-- karate-diego-santos em 2026-12-06 (o acmk já tinha os GRANTs e funcionava).
+-- O RLS continua sendo o controle real de acesso: anon só lê
+-- usuarios_registrados (política login_check) e authenticated faz tudo
+-- (política admins_all).
+grant usage on schema public to anon, authenticated;
+grant select, insert, update, delete on all tables in schema public to anon, authenticated;
+-- Tabelas criadas no futuro já nascem com as permissões:
+alter default privileges for role postgres in schema public grant select, insert, update, delete on tables to anon, authenticated;
