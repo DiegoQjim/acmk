@@ -12,6 +12,7 @@ import {
   type ExameFaixa,
   type Graduacao,
   type Mensalidade,
+  type PapelUsuario,
   type Professor,
   type Responsavel,
   type ResultadoCampeonato,
@@ -19,6 +20,8 @@ import {
   type Turma,
 } from './types'
 import {
+  criarUsuarioAuth,
+  enviarRedefinicaoSenha,
   fileToDataUrl,
   formatarBRL,
   hojeISO,
@@ -39,7 +42,7 @@ import {
   waLink,
 } from './store'
 
-type Tab = 'inicio' | 'turmas' | 'alunos' | 'professores' | 'presenca' | 'pagamentos' | 'convocacoes' | 'campeonatos'
+type Tab = 'inicio' | 'turmas' | 'alunos' | 'professores' | 'presenca' | 'pagamentos' | 'convocacoes' | 'campeonatos' | 'usuarios'
 
 const emptyResp = (): Responsavel => ({ nome: '', parentesco: '', telefone: '', whatsapp: '', email: '' })
 const emptyAluno = (): Aluno => ({
@@ -107,6 +110,9 @@ export default function App() {
   const [abrirAlunoId, setAbrirAlunoId] = useState<string | null>(null)
   const [user, setUser] = useState<string>(() => localStorage.getItem('acmk-user') || '')
   const [supaUser, setSupaUser] = useState<string>('')
+  // Metadados do usuário logado no Supabase Auth (nome e papel definidos na
+  // criação, na seção Usuários). Quem não tem papel definido é Administrador.
+  const [supaMeta, setSupaMeta] = useState<Record<string, unknown> | null>(null)
   const [loginEmail, setLoginEmail] = useState('')
   const [loginSenha, setLoginSenha] = useState('')
   const [loginMsg, setLoginMsg] = useState('')
@@ -116,8 +122,14 @@ export default function App() {
   useEffect(() => { saveLocal(db); syncToSupabase(db) }, [db])
   useEffect(() => {
     if (!supabase) return
-    supabase.auth.getSession().then(({ data }) => setSupaUser(data.session?.user.email ?? ''))
-    const { data: sub } = supabase.auth.onAuthStateChange((_e, s) => setSupaUser(s?.user.email ?? ''))
+    supabase.auth.getSession().then(({ data }) => {
+      setSupaUser(data.session?.user.email ?? '')
+      setSupaMeta((data.session?.user.user_metadata ?? null) as Record<string, unknown> | null)
+    })
+    const { data: sub } = supabase.auth.onAuthStateChange((_e, s) => {
+      setSupaUser(s?.user.email ?? '')
+      setSupaMeta((s?.user.user_metadata ?? null) as Record<string, unknown> | null)
+    })
     return () => sub.subscription.unsubscribe()
   }, [])
 
@@ -139,6 +151,27 @@ export default function App() {
       })
     })
   }, [supaUser])
+
+  // Papel do usuário logado: vem do user_metadata do Supabase Auth, com
+  // fallback no registro local (seção Usuários). Quem não tem papel
+  // definido é Administrador — os 3 administradores já existentes não
+  // perdem acesso. Usuário comum vê e altera tudo, MENOS o Financeiro.
+  const emailAtual = supaUser || user
+  const papelMeta =
+    supaMeta?.papel === 'Usuário comum' || supaMeta?.papel === 'Administrador'
+      ? (supaMeta.papel as PapelUsuario)
+      : undefined
+  const papelRegistro = db.usuariosRegistrados.find(
+    (u) => u.email.toLowerCase() === emailAtual.toLowerCase(),
+  )?.papel
+  const papelAtual: PapelUsuario = papelMeta ?? papelRegistro ?? 'Administrador'
+  const ehAdmin = papelAtual === 'Administrador'
+
+  // Usuário comum não vê o Financeiro: se a aba ativa for Pagamentos
+  // (ex.: abriu por link ou trocou de usuário), volta para o Início.
+  useEffect(() => {
+    if (!ehAdmin && tab === 'pagamentos') setTab('inicio')
+  }, [ehAdmin, tab])
 
   const recarregarDoSupabase = async () => {
     setSyncMsg('Carregando dados do Supabase…')
@@ -194,9 +227,9 @@ export default function App() {
   if (isSupabaseConfigured && !supaUser) {
     return (
       <div className="container"><div className="card" style={{ maxWidth: 480, margin: '40px auto' }}>
-        <img src="/logo-acmk.jpg" className="logo-login" alt="Logo ACMK" />
+        <img src="./logo-acmk.jpg" className="logo-login" alt="Logo ACMK" />
         <h1>ACMK</h1><p><strong>Associação Corpo e Mente de Karatê</strong></p>
-        <p>Entrar com e-mail e senha de administrador. Somente os 3 administradores cadastrados têm acesso.</p>
+        <p>Entrar com e-mail e senha. Podem entrar os administradores e os usuários criados por um administrador na seção Usuários.</p>
         <label>E-mail</label>
         <input value={loginEmail} onChange={(e) => setLoginEmail(e.target.value)} placeholder="seu@email.com" />
         <label>Senha</label>
@@ -204,19 +237,24 @@ export default function App() {
         {loginMsg && <p>{loginMsg}</p>}
         <div className="row" style={{ marginTop: 12 }}>
           <button className="btn" onClick={async () => {
-            if (!ADMIN_EMAILS.includes(loginEmail.trim().toLowerCase())) { setLoginMsg('Este e-mail não é um administrador da ACMK.'); return }
-            const { error } = await supabase!.auth.signInWithPassword({ email: loginEmail.trim(), password: loginSenha })
+            // Entram os 3 administradores e os usuários criados na seção
+            // Usuários (registro local). Quem não está em nenhuma das
+            // listas não entra, mesmo com login válido no Supabase Auth.
+            const email = loginEmail.trim().toLowerCase()
+            const registrado = db.usuariosRegistrados.some((u) => u.email.toLowerCase() === email)
+            if (!ADMIN_EMAILS.includes(email) && !registrado) { setLoginMsg('Este e-mail não tem acesso ao sistema. Peça a um administrador para criar seu usuário na seção Usuários.'); return }
+            const { error } = await supabase!.auth.signInWithPassword({ email, password: loginSenha })
             setLoginMsg(error ? `Não foi possível entrar: ${error.message}` : '')
           }}>Entrar</button>
         </div>
-        <p style={{ fontSize: 13 }}>Primeiro acesso: crie os usuários no Supabase (Authentication → Add user) e envie o link de confirmação, conforme o README.</p>
+        <p style={{ fontSize: 13 }}>Novos usuários de login podem ser criados por um administrador na seção Usuários, depois de entrar. Primeiro acesso de administrador: crie os usuários no Supabase (Authentication → Add user), conforme o README.</p>
       </div></div>
     )
   }
   if (!isSupabaseConfigured && !user) {
     return (
       <div className="container"><div className="card" style={{ maxWidth: 520, margin: '40px auto' }}>
-        <img src="/logo-acmk.jpg" className="logo-login" alt="Logo ACMK" />
+        <img src="./logo-acmk.jpg" className="logo-login" alt="Logo ACMK" />
         <h1>ACMK</h1><p><strong>Associação Corpo e Mente de Karatê</strong></p>
         <div className="banner">Modo local (sem Supabase configurado). Os dados ficam neste navegador. Para uso por 3 administradores em vários aparelhos, configure o Supabase conforme o README.</div>
         <label>Quem está usando? (modo local, sem senha)</label>
@@ -232,8 +270,8 @@ export default function App() {
   return (
     <div>
       <div className="topbar">
-        <span className="topbar-brand"><img src="/logo-acmk.jpg" className="logo-topbar" alt="Logo ACMK" /><strong>ACMK <span>— Associação Corpo e Mente de Karatê</span></strong></span>
-        <span style={{ fontSize: 13 }}>{usuarioAtual} · Administrador · <button className="btn small ghost" onClick={async () => {
+        <span className="topbar-brand"><img src="./logo-acmk.jpg" className="logo-topbar" alt="Logo ACMK" /><strong>ACMK <span>— Associação Corpo e Mente de Karatê</span></strong></span>
+        <span style={{ fontSize: 13 }}>{usuarioAtual} · {papelAtual} · <button className="btn small ghost" onClick={async () => {
           if (supabase) await supabase.auth.signOut()
           localStorage.removeItem('acmk-user'); setUser(''); setSupaUser('')
         }}>Sair</button></span>
@@ -261,22 +299,22 @@ export default function App() {
           )}
         </div>
         </div>
-        <img src="/logo-acmk.jpg" className="logo-hero" alt="Logo ACMK — Associação Corpo e Mente de Karatê" />
+        <img src="./logo-acmk.jpg" className="logo-hero" alt="Logo ACMK — Associação Corpo e Mente de Karatê" />
         </div>
         <div className="grid stats-bar">
           <div className="stat"><span>Alunos ativos</span><b>{alunosAtivos.length}</b></div>
           <div className="stat"><span>Turmas</span><b>{db.turmas.length}</b></div>
           <div className="stat"><span>Presentes hoje</span><b>{presentesHoje}</b></div>
           <div className="stat"><span>Mensalidades pendentes</span><b>{mensPendentes.length}</b></div>
-          <div className="stat stat-money"><span>Recebido no mês</span><b>{formatarBRL(recebidoMes)}</b></div>
-          <div className="stat stat-money"><span>A receber</span><b>{formatarBRL(aReceber)}</b></div>
+          {ehAdmin && <div className="stat stat-money"><span>Recebido no mês</span><b>{formatarBRL(recebidoMes)}</b></div>}
+          {ehAdmin && <div className="stat stat-money"><span>A receber</span><b>{formatarBRL(aReceber)}</b></div>}
           <div className="stat"><span>Convocados p/ exame</span><b>{convocados.length}</b><span className="stat-sub">{convocadosConfirmados} confirmados · {convocadosAguardando} aguardando</span></div>
         </div>
         </div>
       </div>
 
       <div className="nav">
-        {([['inicio', 'Início'], ['turmas', 'Turmas'], ['alunos', 'Alunos'], ['professores', 'Professores'], ['presenca', 'Presença'], ['pagamentos', 'Pagamentos'], ['convocacoes', 'Convocações'], ['campeonatos', 'Campeonatos']] as [Tab, string][]).map(([k, label]) => (
+        {([['inicio', 'Início'], ['turmas', 'Turmas'], ['alunos', 'Alunos'], ['professores', 'Professores'], ['presenca', 'Presença'], ['pagamentos', 'Pagamentos'], ['convocacoes', 'Convocações'], ['campeonatos', 'Campeonatos'], ['usuarios', 'Usuários']] as [Tab, string][]).filter(([k]) => ehAdmin || k !== 'pagamentos').map(([k, label]) => (
           <button key={k} className={tab === k ? 'active' : ''} onClick={() => setTab(k)}>{label}</button>
         ))}
       </div>
@@ -313,9 +351,10 @@ export default function App() {
         {tab === 'alunos' && <AlunosTab db={db} update={update} filtrados={alunosFiltrados} abrirAlunoId={abrirAlunoId} onAbrirAluno={() => setAbrirAlunoId(null)} />}
         {tab === 'professores' && <ProfessoresTab db={db} update={update} />}
         {tab === 'presenca' && <PresencaTab db={db} update={update} />}
-        {tab === 'pagamentos' && <PagamentosTab db={db} update={update} recebidoMes={recebidoMes} aReceber={aReceber} />}
+        {tab === 'pagamentos' && ehAdmin && <PagamentosTab db={db} update={update} recebidoMes={recebidoMes} aReceber={aReceber} />}
         {tab === 'convocacoes' && <ConvocacoesTab db={db} update={update} />}
         {tab === 'campeonatos' && <CampeonatosTab db={db} update={update} />}
+        {tab === 'usuarios' && <UsuariosTab db={db} update={update} usuarioAtual={usuarioAtual} />}
       </div>
     </div>
   )
@@ -458,6 +497,98 @@ function ProfessoresTab({ db, update }: { db: DB; update: (fn: (d: DB) => DB) =>
           </div>
         </div>
       )}
+    </div>
+  )
+}
+
+/** Usuários de login: o administrador cria novos usuários (nome, e-mail,
+ * senha e papel) sem sair da própria sessão. A criação usa um client
+ * Supabase isolado (só em memória, sem persistir sessão), então a sessão
+ * do administrador não é trocada nem encerrada. O papel fica guardado no
+ * user_metadata do Supabase Auth e no registro local desta lista.
+ * Administrador vê e altera tudo, inclusive o Financeiro; Usuário comum
+ * vê e altera tudo, MENOS o Financeiro. */
+function UsuariosTab({ db, update, usuarioAtual }: { db: DB; update: (fn: (d: DB) => DB) => void; usuarioAtual: string }) {
+  const [nome, setNome] = useState('')
+  const [email, setEmail] = useState('')
+  const [senha, setSenha] = useState('')
+  const [papel, setPapel] = useState<PapelUsuario>('Usuário comum')
+  const [msg, setMsg] = useState('')
+  const [erro, setErro] = useState('')
+  const [criando, setCriando] = useState(false)
+  const [resetMsg, setResetMsg] = useState('')
+  const [resetEmail, setResetEmail] = useState('')
+  const registrados = [...db.usuariosRegistrados].sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'))
+
+  const criar = async () => {
+    setMsg(''); setErro('')
+    const emailLimpo = email.trim().toLowerCase()
+    if (!nome.trim()) { setErro('Informe o nome do usuário.'); return }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailLimpo)) { setErro('Informe um e-mail válido.'); return }
+    if (senha.length < 6) { setErro('A senha precisa ter no mínimo 6 caracteres.'); return }
+    if (db.usuariosRegistrados.some((u) => u.email.toLowerCase() === emailLimpo)) { setErro('Este e-mail já está registrado na lista abaixo.'); return }
+    setCriando(true)
+    const r = await criarUsuarioAuth(nome.trim(), emailLimpo, senha, papel)
+    setCriando(false)
+    if (!r.ok) { setErro(r.erro ?? 'Não foi possível criar o usuário.'); return }
+    update((d) => {
+      d.usuariosRegistrados.push({ id: uid(), email: emailLimpo, nome: nome.trim(), papel, criadoEm: hojeISO(), criadoPor: usuarioAtual })
+      return d
+    })
+    setNome(''); setEmail(''); setSenha(''); setPapel('Usuário comum')
+    setMsg(r.jaPodeEntrar
+      ? `Usuário criado e já pode entrar (${emailLimpo}).`
+      : `Usuário criado. Um e-mail de confirmação foi enviado para ${emailLimpo} e o novo usuário precisa confirmar antes do primeiro acesso.`)
+  }
+
+  return (
+    <div>
+      <div className="card"><h2>Usuários de login</h2>
+        <p>Crie novos usuários para entrar no sistema. O usuário entra com e-mail e senha. <strong>Administrador</strong> vê e altera tudo, inclusive o Financeiro; <strong>Usuário comum</strong> vê e altera tudo, menos o Financeiro.</p>
+        {!isSupabaseConfigured && <div className="banner">Para criar usuários de login, configure o Supabase conforme o README. No modo local não há login com senha.</div>}
+        <p style={{ fontSize: 13 }}>Em um aparelho novo, um administrador precisa entrar uma vez nele primeiro, para baixar a lista de usuários.</p>
+        <label>Nome</label><input value={nome} onChange={(e) => setNome(e.target.value)} placeholder="Nome do usuário" disabled={!isSupabaseConfigured} />
+        <label>E-mail</label><input value={email} onChange={(e) => setEmail(e.target.value)} placeholder="usuario@email.com" disabled={!isSupabaseConfigured} />
+        <label>Senha (mínimo 6 caracteres)</label><input type="password" value={senha} onChange={(e) => setSenha(e.target.value)} disabled={!isSupabaseConfigured} />
+        <label>Papel</label>
+        <select value={papel} onChange={(e) => setPapel(e.target.value as PapelUsuario)} disabled={!isSupabaseConfigured}>
+          <option value="Usuário comum">Usuário comum — tudo, menos o Financeiro</option>
+          <option value="Administrador">Administrador — acesso total, inclusive o Financeiro</option>
+        </select>
+        {erro && <p>{erro}</p>}
+        {msg && <p>{msg}</p>}
+        <div className="row" style={{ marginTop: 12 }}>
+          <button className="btn" onClick={criar} disabled={!isSupabaseConfigured || criando}>{criando ? 'Criando…' : 'Criar usuário'}</button>
+        </div>
+      </div>
+
+      <div className="card"><h2>Usuários registrados ({registrados.length})</h2>
+        <p style={{ fontSize: 13 }}>Os 3 administradores da ACMK entram mesmo sem estar nesta lista. Remover do registro só apaga o registro desta lista: o login continua existindo no Supabase e só pode ser removido no painel do Supabase (Authentication → Users). Depois de removido do registro, o usuário não consegue mais entrar no app.</p>
+        {resetMsg && <p>{resetMsg}</p>}
+        <table><thead><tr><th>Nome</th><th>E-mail</th><th>Papel</th><th>Criado em</th><th>Criado por</th><th></th></tr></thead>
+        <tbody>{registrados.map((u) => (
+          <tr key={u.id}>
+            <td>{u.nome}</td>
+            <td>{u.email}</td>
+            <td><span className={`badge ${u.papel === 'Administrador' ? 'confirmado' : 'aguardando'}`}>{u.papel}</span></td>
+            <td>{u.criadoEm ? dataBR(u.criadoEm) : '—'}</td>
+            <td>{u.criadoPor || '—'}</td>
+            <td><div className="row">
+              <button className="btn small dark" disabled={resetEmail === u.email} onClick={async () => {
+                setResetEmail(u.email); setResetMsg('')
+                const r = await enviarRedefinicaoSenha(u.email)
+                setResetEmail('')
+                setResetMsg(r.ok ? `E-mail de redefinição de senha enviado para ${u.email}. O usuário deve abrir o link recebido para recuperar o acesso.` : (r.erro ?? 'Não foi possível enviar o e-mail.'))
+              }}>Enviar e-mail de redefinição de senha</button>
+              <button className="btn small ghost" onClick={() => {
+                if (!confirm(`Remover ${u.nome} (${u.email}) do registro? O login continua existindo no Supabase e só pode ser removido no painel do Supabase.`)) return
+                update((d) => { d.usuariosRegistrados = d.usuariosRegistrados.filter((x) => x.id !== u.id); return d })
+              }}>Remover do registro</button>
+            </div></td>
+          </tr>
+        ))}</tbody></table>
+        {!registrados.length && <p>Nenhum usuário criado por aqui ainda. Os 3 administradores da ACMK já entram normalmente.</p>}
+      </div>
     </div>
   )
 }

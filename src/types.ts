@@ -191,6 +191,22 @@ export interface Convocacao {
   dataConfirmacao?: string
 }
 
+/** Papel do usuário de login: Administrador vê e altera tudo (inclusive o
+ * Financeiro); Usuário comum vê e altera tudo, MENOS o Financeiro. */
+export type PapelUsuario = 'Administrador' | 'Usuário comum'
+
+/** Usuário de login criado por um administrador dentro do app (seção
+ * Usuários). O login em si vive no Supabase Auth; aqui fica só o registro
+ * local, que é o que libera a entrada no app (além dos ADMIN_EMAILS). */
+export interface UsuarioRegistrado {
+  id: string
+  email: string
+  nome: string
+  papel: PapelUsuario
+  criadoEm: string // YYYY-MM-DD
+  criadoPor: string // e-mail do administrador que criou
+}
+
 export interface DB {
   turmas: Turma[]
   alunos: Aluno[]
@@ -203,6 +219,7 @@ export interface DB {
   etapasCampeonato: EtapaCampeonato[]
   resultadosCampeonato: ResultadoCampeonato[]
   contasDiversas: ContaDiversa[]
+  usuariosRegistrados: UsuarioRegistrado[]
 }
 
 /** Campeonatos que a escola disputa no ano: Estadual e Brasileiro.

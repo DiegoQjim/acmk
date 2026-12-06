@@ -27,6 +27,7 @@ export const emptyDB: DB = {
   etapasCampeonato: [],
   resultadosCampeonato: [],
   contasDiversas: [],
+  usuariosRegistrados: [],
 }
 
 /**
@@ -143,7 +144,7 @@ function normalizarIds(db: DB): DB {
     if (!mapa.has(id)) mapa.set(id, uid())
     return mapa.get(id)!
   }
-  if (mapa.size === 0 && [...db.turmas, ...db.alunos, ...db.professores, ...db.presencas, ...db.mensalidades, ...db.exames, ...db.convocacoes, ...db.campeonatos, ...db.etapasCampeonato, ...db.resultadosCampeonato, ...db.contasDiversas].every((r) => isUuid(r.id))) {
+  if (mapa.size === 0 && [...db.turmas, ...db.alunos, ...db.professores, ...db.presencas, ...db.mensalidades, ...db.exames, ...db.convocacoes, ...db.campeonatos, ...db.etapasCampeonato, ...db.resultadosCampeonato, ...db.contasDiversas, ...db.usuariosRegistrados].every((r) => isUuid(r.id))) {
     // Caminho rápido: já está tudo em UUID; ainda assim normaliza parcelas.
     db.exames.forEach((e) => {
       e.parcelasDetalhe.forEach((p) => {
@@ -196,6 +197,7 @@ function normalizarIds(db: DB): DB {
     r.alunoId = novoId(r.alunoId)
   })
   db.contasDiversas.forEach((c) => { c.id = novoId(c.id) })
+  db.usuariosRegistrados.forEach((u) => { u.id = novoId(u.id) })
   return db
 }
 
@@ -211,7 +213,8 @@ export const isDbVazio = (db: DB) =>
   !db.campeonatos.length &&
   !db.etapasCampeonato.length &&
   !db.resultadosCampeonato.length &&
-  !db.contasDiversas.length
+  !db.contasDiversas.length &&
+  !db.usuariosRegistrados.length
 
 /** Mescla remoto no local sem apagar dados que só existem no local:
  * por coleção, se o local está vazio usa o remoto; senão mantém o local
@@ -234,6 +237,7 @@ export function mergeDBs(local: DB, remoto: DB): DB {
     etapasCampeonato: mesclar(local.etapasCampeonato, remoto.etapasCampeonato),
     resultadosCampeonato: mesclar(local.resultadosCampeonato, remoto.resultadosCampeonato),
     contasDiversas: mesclar(local.contasDiversas, remoto.contasDiversas),
+    usuariosRegistrados: mesclar(local.usuariosRegistrados, remoto.usuariosRegistrados),
   }
 }
 
@@ -472,6 +476,20 @@ export async function syncToSupabase(db: DB) {
         observacao: c.observacao ?? '',
       })),
     )
+    // Registro local dos usuários de login criados na seção Usuários.
+    // O login em si vive no Supabase Auth; aqui vai só o registro que
+    // libera a entrada no app (além dos ADMIN_EMAILS).
+    await upsert(
+      'usuarios_registrados',
+      db.usuariosRegistrados.map((u) => ({
+        id: u.id,
+        email: u.email,
+        nome: u.nome,
+        papel: u.papel,
+        criado_em: u.criadoEm || null,
+        criado_por: u.criadoPor,
+      })),
+    )
     // Histórico de graduações dos alunos na tabela própria (além do jsonb
     // guardado em alunos.graduacoes, que o download usa como prioridade).
     await upsert(
@@ -509,7 +527,7 @@ const arr = <T>(v: unknown): T[] => (Array.isArray(v) ? (v as T[]) : [])
 export async function syncFromSupabase(): Promise<DB | null> {
   if (!supabase) return null
   try {
-    const [turmas, alunos, professores, mensalidades, presencas, exames, parcelas, convocacoes, graduacoes, campeonatos, etapasCampeonato, resultadosCampeonato, contasDiversas] =
+    const [turmas, alunos, professores, mensalidades, presencas, exames, parcelas, convocacoes, graduacoes, campeonatos, etapasCampeonato, resultadosCampeonato, contasDiversas, usuariosRegistrados] =
       await Promise.all([
         supabase.from('turmas').select('*'),
         supabase.from('alunos').select('*'),
@@ -524,8 +542,9 @@ export async function syncFromSupabase(): Promise<DB | null> {
         supabase.from('etapas_campeonato').select('*'),
         supabase.from('resultados_campeonato').select('*'),
         supabase.from('contas_diversas').select('*'),
+        supabase.from('usuarios_registrados').select('*'),
       ])
-    for (const r of [turmas, alunos, professores, mensalidades, presencas, exames, parcelas, convocacoes, graduacoes, campeonatos, etapasCampeonato, resultadosCampeonato, contasDiversas]) {
+    for (const r of [turmas, alunos, professores, mensalidades, presencas, exames, parcelas, convocacoes, graduacoes, campeonatos, etapasCampeonato, resultadosCampeonato, contasDiversas, usuariosRegistrados]) {
       if (r.error) throw r.error
     }
     const gradsPorAluno = new Map<string, Row[]>()
@@ -687,6 +706,14 @@ export async function syncFromSupabase(): Promise<DB | null> {
         pagoEm: (c.pago_em as string) || undefined,
         observacao: str(c.observacao) || undefined,
       })),
+      usuariosRegistrados: ((usuariosRegistrados.data ?? []) as Row[]).map((u) => ({
+        id: str(u.id),
+        email: str(u.email),
+        nome: str(u.nome),
+        papel: (str(u.papel, 'Administrador') === 'Usuário comum' ? 'Usuário comum' : 'Administrador') as never,
+        criadoEm: str(u.criado_em),
+        criadoPor: str(u.criado_por),
+      })),
     }
     // Aplica as mesmas normalizações do local (kyu + ids).
     normalizarIds(db)
@@ -705,4 +732,91 @@ export async function syncFromSupabase(): Promise<DB | null> {
     console.warn('[ACMK] syncFromSupabase falhou:', e)
     return null
   }
+}
+
+/* ============ USUÁRIOS DE LOGIN (seção Usuários) ============ */
+
+/** Client Supabase isolado, só para criar novos usuários (signUp).
+ * Usa armazenamento apenas em memória e não persiste sessão: a criação
+ * de um usuário NUNCA troca nem encerra a sessão do administrador logado.
+ * NUNCA use o client principal nem a service_role key no frontend. */
+let signupClient: SupabaseClient | null = null
+export function getSignupClient(): SupabaseClient | null {
+  if (!supabaseUrl || !supabaseAnonKey) return null
+  if (!signupClient) {
+    const memoria = new Map<string, string>()
+    signupClient = createClient(supabaseUrl, supabaseAnonKey, {
+      auth: {
+        storage: {
+          getItem: (k: string) => memoria.get(k) ?? null,
+          setItem: (k: string, v: string) => {
+            memoria.set(k, v)
+          },
+          removeItem: (k: string) => {
+            memoria.delete(k)
+          },
+        },
+        persistSession: false,
+        autoRefreshToken: false,
+        detectSessionInUrl: false,
+      },
+    })
+  }
+  return signupClient
+}
+
+export interface ResultadoCriacaoUsuario {
+  ok: boolean
+  /** true quando o novo usuário já pode entrar (sem confirmar e-mail). */
+  jaPodeEntrar: boolean
+  erro?: string
+}
+
+/** Cria um usuário de login no Supabase Auth, com nome e papel guardados
+ * em user_metadata. Não mexe na sessão do administrador logado. */
+export async function criarUsuarioAuth(
+  nome: string,
+  email: string,
+  senha: string,
+  papel: 'Administrador' | 'Usuário comum',
+): Promise<ResultadoCriacaoUsuario> {
+  const client = getSignupClient()
+  if (!client)
+    return { ok: false, jaPodeEntrar: false, erro: 'Supabase não configurado neste aparelho.' }
+  const { data, error } = await client.auth.signUp({
+    email,
+    password: senha,
+    options: { data: { nome, papel } },
+  })
+  if (error) {
+    const msg = error.message
+    if (/already registered/i.test(msg))
+      return { ok: false, jaPodeEntrar: false, erro: 'Este e-mail já está cadastrado.' }
+    if (/at least 6|6 characters/i.test(msg))
+      return { ok: false, jaPodeEntrar: false, erro: 'A senha precisa ter no mínimo 6 caracteres.' }
+    if (/invalid.*email|email.*invalid/i.test(msg))
+      return { ok: false, jaPodeEntrar: false, erro: 'E-mail inválido.' }
+    return { ok: false, jaPodeEntrar: false, erro: `Não foi possível criar o usuário: ${msg}` }
+  }
+  // Proteção do Supabase contra enumeração de e-mails: quando a confirmação
+  // por e-mail está ligada e o e-mail já existe, o signUp devolve um
+  // usuário sem identidades em vez de erro.
+  if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0)
+    return { ok: false, jaPodeEntrar: false, erro: 'Este e-mail já está cadastrado.' }
+  // Com sessão na resposta, o usuário já pode entrar; sem sessão, o
+  // Supabase exigiu confirmação por e-mail antes do primeiro acesso.
+  return { ok: true, jaPodeEntrar: Boolean(data.session) }
+}
+
+/** Envia o e-mail de redefinição de senha do Supabase para o usuário.
+ * O usuário abre o link recebido para recuperar o acesso. */
+export async function enviarRedefinicaoSenha(
+  email: string,
+): Promise<{ ok: boolean; erro?: string }> {
+  if (!supabase)
+    return { ok: false, erro: 'Supabase não configurado neste aparelho.' }
+  const { error } = await supabase.auth.resetPasswordForEmail(email)
+  if (error)
+    return { ok: false, erro: `Não foi possível enviar o e-mail: ${error.message}` }
+  return { ok: true }
 }

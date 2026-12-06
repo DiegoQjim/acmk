@@ -189,6 +189,22 @@ create table if not exists public.contas_diversas (
   created_at timestamptz default now()
 );
 
+-- ============ USUÁRIOS DE LOGIN (seção Usuários) ============
+-- Registro local dos usuários criados por um administrador dentro do app.
+-- O login em si vive no Supabase Auth; aqui fica só o registro que libera
+-- a entrada no app (além dos ADMIN_EMAILS) e o papel do usuário.
+-- Papel: 'Administrador' vê e altera tudo, inclusive o Financeiro;
+-- 'Usuário comum' vê e altera tudo, MENOS o Financeiro.
+create table if not exists public.usuarios_registrados (
+  id uuid primary key default gen_random_uuid(),
+  email text not null unique,
+  nome text not null default '',
+  papel text not null default 'Administrador' check (papel in ('Administrador', 'Usuário comum')),
+  criado_em date,
+  criado_por text default '',
+  created_at timestamptz default now()
+);
+
 -- Índices úteis
 create index if not exists idx_alunos_turma on public.alunos(turma_id);
 create index if not exists idx_alunos_nome on public.alunos(nome);
@@ -199,6 +215,7 @@ create index if not exists idx_etapas_campeonato on public.etapas_campeonato(cam
 create index if not exists idx_resultados_etapa on public.resultados_campeonato(etapa_id);
 create index if not exists idx_resultados_aluno on public.resultados_campeonato(aluno_id);
 create index if not exists idx_contas_diversas_venc on public.contas_diversas(vencimento);
+create index if not exists idx_usuarios_registrados_email on public.usuarios_registrados(email);
 
 -- ============ RLS (Row Level Security) ============
 -- Política simples e adequada para 3 administradores autenticados:
@@ -221,6 +238,7 @@ alter table public.campeonatos enable row level security;
 alter table public.etapas_campeonato enable row level security;
 alter table public.resultados_campeonato enable row level security;
 alter table public.contas_diversas enable row level security;
+alter table public.usuarios_registrados enable row level security;
 
 drop policy if exists "admins_all" on public.turmas;
 create policy "admins_all" on public.turmas for all to authenticated using (true) with check (true);
@@ -248,6 +266,8 @@ drop policy if exists "admins_all" on public.resultados_campeonato;
 create policy "admins_all" on public.resultados_campeonato for all to authenticated using (true) with check (true);
 drop policy if exists "admins_all" on public.contas_diversas;
 create policy "admins_all" on public.contas_diversas for all to authenticated using (true) with check (true);
+drop policy if exists "admins_all" on public.usuarios_registrados;
+create policy "admins_all" on public.usuarios_registrados for all to authenticated using (true) with check (true);
 
 -- ============ MIGRAÇÃO — NOVA NUMERAÇÃO DOS KYUS ============
 -- Nova ordem (confirmada): 8º Branca, 7º Branca ponta amarela, 6º Amarela,
