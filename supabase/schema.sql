@@ -268,6 +268,10 @@ drop policy if exists "admins_all" on public.contas_diversas;
 create policy "admins_all" on public.contas_diversas for all to authenticated using (true) with check (true);
 drop policy if exists "admins_all" on public.usuarios_registrados;
 create policy "admins_all" on public.usuarios_registrados for all to authenticated using (true) with check (true);
+-- Leitura anônima só para a tela de login conferir se o e-mail é um
+-- usuário registrado (antes de entrar não há sessão autenticada).
+drop policy if exists "login_check" on public.usuarios_registrados;
+create policy "login_check" on public.usuarios_registrados for select to anon using (true);
 
 -- ============ MIGRAÇÃO — NOVA NUMERAÇÃO DOS KYUS ============
 -- Nova ordem (confirmada): 8º Branca, 7º Branca ponta amarela, 6º Amarela,

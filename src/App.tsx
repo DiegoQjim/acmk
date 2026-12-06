@@ -238,10 +238,16 @@ export default function App() {
         <div className="row" style={{ marginTop: 12 }}>
           <button className="btn" onClick={async () => {
             // Entram os 3 administradores e os usuários criados na seção
-            // Usuários (registro local). Quem não está em nenhuma das
-            // listas não entra, mesmo com login válido no Supabase Auth.
+            // Usuários (registro local). Num aparelho novo o registro
+            // local está vazio, então confere também direto no Supabase
+            // antes de entrar. Quem não está em nenhuma das listas não
+            // entra, mesmo com login válido no Supabase Auth.
             const email = loginEmail.trim().toLowerCase()
-            const registrado = db.usuariosRegistrados.some((u) => u.email.toLowerCase() === email)
+            let registrado = db.usuariosRegistrados.some((u) => u.email.toLowerCase() === email)
+            if (!registrado && supabase) {
+              const { data } = await supabase.from('usuarios_registrados').select('email')
+              registrado = (data ?? []).some((r) => String((r as { email: string }).email).toLowerCase() === email)
+            }
             if (!ADMIN_EMAILS.includes(email) && !registrado) { setLoginMsg('Este e-mail não tem acesso ao sistema. Peça a um administrador para criar seu usuário na seção Usuários.'); return }
             const { error } = await supabase!.auth.signInWithPassword({ email, password: loginSenha })
             setLoginMsg(error ? `Não foi possível entrar: ${error.message}` : '')
