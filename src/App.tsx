@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react'
 import {
   ADMIN_EMAILS,
   ORDEM_FAIXAS,
@@ -20,6 +20,7 @@ import {
   type Turma,
 } from './types'
 import {
+  baixarBackup,
   criarUsuarioAuth,
   enviarRedefinicaoSenha,
   fileToDataUrl,
@@ -39,6 +40,7 @@ import {
   syncFromSupabase,
   syncToSupabase,
   uid,
+  validarBackupJSON,
   waLink,
 } from './store'
 
@@ -118,6 +120,7 @@ export default function App() {
   const [loginMsg, setLoginMsg] = useState('')
   const [syncMsg, setSyncMsg] = useState('')
   const jaBaixouRef = useRef(false)
+  const backupInputRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => { saveLocal(db); syncToSupabase(db) }, [db])
   useEffect(() => {
@@ -179,6 +182,31 @@ export default function App() {
     if (!remoto) { setSyncMsg('Não foi possível carregar do Supabase.'); return }
     setDb((atual) => mergeDBs(atual, remoto))
     setSyncMsg(isDbVazio(remoto) ? 'Supabase sem dados para carregar.' : 'Dados atualizados do Supabase.')
+  }
+
+  // Backup: baixa TODOS os dados num arquivo JSON (inclui fotos e
+  // documentos). Guardar esse arquivo fora do sistema é o backup.
+  const fazerBackup = () => {
+    baixarBackup(db)
+    setSyncMsg('Backup baixado. Guarde o arquivo num lugar seguro (pendrive, Google Drive ou e-mail).')
+  }
+
+  // Restaurar: lê um backup, valida e devolve os dados ao app. A
+  // sincronização automática que já existe envia tudo ao Supabase.
+  const restaurarBackup = async (e: ChangeEvent<HTMLInputElement>) => {
+    const arquivo = e.target.files?.[0]
+    e.target.value = ''
+    if (!arquivo) return
+    const texto = await arquivo.text()
+    const restaurado = validarBackupJSON(texto)
+    if (!restaurado) { setSyncMsg('Arquivo inválido: escolha um backup gerado por este sistema.'); return }
+    const nAlunos = restaurado.alunos.length
+    const ok = window.confirm(
+      `Restaurar o backup de ${arquivo.name}?\n\nO backup tem ${nAlunos} ${nAlunos === 1 ? 'aluno' : 'alunos'}. Os dados atuais serão substituídos pelo conteúdo do backup e enviados ao Supabase. Registros criados depois do backup não são apagados.`,
+    )
+    if (!ok) return
+    setDb(restaurado)
+    setSyncMsg('Backup restaurado. Os dados foram enviados ao Supabase.')
   }
 
   const update = (fn: (d: DB) => DB) => setDb((prev) => fn(structuredClone(prev)))
@@ -330,6 +358,9 @@ export default function App() {
         {isSupabaseConfigured && (
           <div className="row" style={{ marginBottom: 12 }}>
             <button className="btn small dark" onClick={recarregarDoSupabase}>Recarregar dados do Supabase</button>
+            <button className="btn small dark" onClick={fazerBackup}>Fazer backup (baixar dados)</button>
+            <button className="btn small dark" onClick={() => backupInputRef.current?.click()}>Restaurar backup</button>
+            <input ref={backupInputRef} type="file" accept=".json,application/json" style={{ display: 'none' }} onChange={restaurarBackup} />
             {syncMsg && <span style={{ fontSize: 13 }}>{syncMsg}</span>}
           </div>
         )}
