@@ -115,6 +115,76 @@ export function saveLocal(db: DB) {
 }
 
 /**
+ * Exclusões pendentes (tombstones).
+ * O syncToSupabase é upsert-only: sem isto, um registro excluído no app
+ * continuaria no Supabase e o mergeDBs o traria de volta no próximo
+ * download ("ressurreição"). Cada exclusão é registrada aqui (tabela +
+ * id + quando) e reaplicada como DELETE a cada sincronização, até ser
+ * podada depois de 30 dias — tempo de sobra para o DELETE ter chegado
+ * ao banco e para os outros aparelhos baixarem o estado sem o registro.
+ * Restaurar um backup limpa a fila (limparExclusoesPendentes), senão os
+ * registros restaurados seriam apagados/filtrados pelos tombstones.
+ */
+const EXCLUSOES_KEY = `${KEY}-exclusoes-pendentes`
+const EXCLUSAO_VALIDADE_MS = 30 * 24 * 60 * 60 * 1000
+
+interface ExclusaoPendente {
+  table: string
+  id: string
+  em: number
+}
+
+function carregarExclusoesPendentes(): ExclusaoPendente[] {
+  try {
+    const raw = localStorage.getItem(EXCLUSOES_KEY)
+    if (!raw) return []
+    const parsed = JSON.parse(raw) as unknown
+    if (!Array.isArray(parsed)) return []
+    return parsed.filter(
+      (e): e is ExclusaoPendente =>
+        Boolean(e) &&
+        typeof e === 'object' &&
+        typeof (e as ExclusaoPendente).table === 'string' &&
+        typeof (e as ExclusaoPendente).id === 'string' &&
+        typeof (e as ExclusaoPendente).em === 'number',
+    )
+  } catch {
+    return []
+  }
+}
+
+function salvarExclusoesPendentes(fila: ExclusaoPendente[]) {
+  try {
+    localStorage.setItem(EXCLUSOES_KEY, JSON.stringify(fila))
+  } catch {
+    // Sem espaço/permissão no localStorage: a exclusão continua valendo
+    // localmente; só não propaga para o Supabase.
+  }
+}
+
+/** Registra exclusões para propagar ao Supabase (deduplicado por tabela+id). */
+export function registrarExclusoes(table: string, ids: string[]) {
+  if (!ids.length) return
+  const fila = carregarExclusoesPendentes()
+  const agora = Date.now()
+  for (const id of ids) {
+    if (!fila.some((e) => e.table === table && e.id === id)) {
+      fila.push({ table, id, em: agora })
+    }
+  }
+  salvarExclusoesPendentes(fila)
+}
+
+/** Limpa a fila de tombstones (usado ao restaurar um backup). */
+export function limparExclusoesPendentes() {
+  try {
+    localStorage.removeItem(EXCLUSOES_KEY)
+  } catch {
+    // Idem salvarExclusoesPendentes: não bloqueia o uso local.
+  }
+}
+
+/**
  * Backup dos dados (exportar/restaurar).
  * O Supabase, no plano gratuito, NÃO faz backup automático do banco — se
  * os dados forem apagados, só existe o que foi exportado. Por isso o app
@@ -286,26 +356,48 @@ export const isDbVazio = (db: DB) =>
 
 /** Mescla remoto no local sem apagar dados que só existem no local:
  * por coleção, se o local está vazio usa o remoto; senão mantém o local
- * e só acrescenta os registros remotos cujos ids não existem no local. */
+ * e só acrescenta os registros remotos cujos ids não existem no local.
+ * Registros com tombstone de exclusão (registrarExclusoes) são filtrados
+ * dos DOIS lados: excluído aqui não volta pelo download do Supabase. */
 export function mergeDBs(local: DB, remoto: DB): DB {
-  const mesclar = <T extends { id: string }>(a: T[], b: T[]): T[] => {
-    if (!a.length) return b
-    const ids = new Set(a.map((x) => x.id))
-    return [...a, ...b.filter((x) => !ids.has(x.id))]
+  const tombstones = carregarExclusoesPendentes()
+  const idsExcluidos = (table: string) =>
+    new Set(tombstones.filter((e) => e.table === table).map((e) => e.id))
+  const mesclar = <T extends { id: string }>(table: string, a: T[], b: T[]): T[] => {
+    const excluidos = idsExcluidos(table)
+    const locais = a.filter((x) => !excluidos.has(x.id))
+    const remotos = b.filter((x) => !excluidos.has(x.id))
+    if (!locais.length) return remotos
+    const ids = new Set(locais.map((x) => x.id))
+    return [...locais, ...remotos.filter((x) => !ids.has(x.id))]
   }
+  const parcelasExcluidas = idsExcluidos('parcelas_exame')
   return {
-    turmas: mesclar(local.turmas, remoto.turmas),
-    alunos: mesclar(local.alunos, remoto.alunos),
-    professores: mesclar(local.professores, remoto.professores),
-    presencas: mesclar(local.presencas, remoto.presencas),
-    mensalidades: mesclar(local.mensalidades, remoto.mensalidades),
-    exames: mesclar(local.exames, remoto.exames),
-    convocacoes: mesclar(local.convocacoes, remoto.convocacoes),
-    campeonatos: mesclar(local.campeonatos, remoto.campeonatos),
-    etapasCampeonato: mesclar(local.etapasCampeonato, remoto.etapasCampeonato),
-    resultadosCampeonato: mesclar(local.resultadosCampeonato, remoto.resultadosCampeonato),
-    contasDiversas: mesclar(local.contasDiversas, remoto.contasDiversas),
-    usuariosRegistrados: mesclar(local.usuariosRegistrados, remoto.usuariosRegistrados),
+    turmas: mesclar('turmas', local.turmas, remoto.turmas),
+    alunos: mesclar('alunos', local.alunos, remoto.alunos),
+    professores: mesclar('professores', local.professores, remoto.professores),
+    presencas: mesclar('presencas', local.presencas, remoto.presencas),
+    mensalidades: mesclar('mensalidades', local.mensalidades, remoto.mensalidades),
+    exames: mesclar('exames_faixa', local.exames, remoto.exames).map((e) => {
+      const parcelasDetalhe = e.parcelasDetalhe.filter(
+        (p) => !parcelasExcluidas.has(p.id),
+      )
+      return {
+        ...e,
+        parcelasDetalhe,
+        // Só ajusta a contagem se algum tombstone tirou parcela da lista.
+        parcelas:
+          parcelasDetalhe.length !== e.parcelasDetalhe.length
+            ? parcelasDetalhe.length
+            : e.parcelas,
+      }
+    }),
+    convocacoes: mesclar('convocacoes', local.convocacoes, remoto.convocacoes),
+    campeonatos: mesclar('campeonatos', local.campeonatos, remoto.campeonatos),
+    etapasCampeonato: mesclar('etapas_campeonato', local.etapasCampeonato, remoto.etapasCampeonato),
+    resultadosCampeonato: mesclar('resultados_campeonato', local.resultadosCampeonato, remoto.resultadosCampeonato),
+    contasDiversas: mesclar('contas_diversas', local.contasDiversas, remoto.contasDiversas),
+    usuariosRegistrados: mesclar('usuarios_registrados', local.usuariosRegistrados, remoto.usuariosRegistrados),
   }
 }
 
@@ -572,6 +664,46 @@ export async function syncToSupabase(db: DB) {
         })),
       ),
     )
+    // Exclusões (tombstones): o upsert acima nunca apaga nada, então os
+    // registros excluídos no app são apagados aqui, DEPOIS dos upserts.
+    // Os tombstones ficam na fila reaplicando o DELETE a cada sync
+    // (autocura contra ressurreição) e só são podados com mais de 30
+    // dias — e só os da tabela cujo DELETE deu certo. Se um DELETE
+    // falhar, o erro cai no catch abaixo e a fila fica intacta para a
+    // próxima sincronização tentar de novo.
+    const fila = carregarExclusoesPendentes()
+    if (fila.length) {
+      const porTabela = new Map<string, ExclusaoPendente[]>()
+      for (const e of fila) {
+        if (!porTabela.has(e.table)) porTabela.set(e.table, [])
+        porTabela.get(e.table)!.push(e)
+      }
+      // Parcelas antes dos exames: FK de parcelas_exame -> exames_faixa.
+      const tabelas = [...porTabela.keys()].sort((a, b) =>
+        a === 'parcelas_exame' ? -1 : b === 'parcelas_exame' ? 1 : 0,
+      )
+      const limite = Date.now() - EXCLUSAO_VALIDADE_MS
+      for (const table of tabelas) {
+        const entradas = porTabela.get(table)!
+        const { error } = await supabase
+          .from(table)
+          .delete()
+          .in('id', entradas.map((e) => e.id))
+        if (error) throw error
+        // Poda só os tombstones vencidos DESTA tabela, relendo a fila
+        // para não apagar exclusões registradas durante este sync.
+        const vencidos = new Set(
+          entradas.filter((e) => e.em < limite).map((e) => e.id),
+        )
+        if (vencidos.size) {
+          salvarExclusoesPendentes(
+            carregarExclusoesPendentes().filter(
+              (e) => !(e.table === table && vencidos.has(e.id)),
+            ),
+          )
+        }
+      }
+    }
   } catch (e) {
     // Falha de sync não bloqueia o uso local.
     console.warn('[ACMK] syncToSupabase falhou:', e)
